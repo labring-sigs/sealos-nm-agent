@@ -9,7 +9,6 @@ import (
 
 	"github.com/dinoallo/sealos-networkmanager-agent/api/structs"
 	"github.com/dinoallo/sealos-networkmanager-agent/internal/conf"
-	zaplog "github.com/dinoallo/sealos-networkmanager-agent/pkg/log/zap"
 	"github.com/puzpuzpuz/xsync"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -413,10 +412,4 @@ func TestGatewayPodLabelKeys(t *testing.T) {
 	}
 	assert.Equal(t, []string{"a.a", "app", "app.kubernetes.io/name", "b.b"}, gatewayPodLabelKeys(rules))
 	assert.Empty(t, gatewayPodLabelKeys(nil))
-}
-
-func newZapLoggerForTest(t *testing.T) {
-	t.Helper()
-	_, err := zaplog.NewZap(false)
-	require.NoError(t, err)
 }

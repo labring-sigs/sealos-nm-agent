@@ -198,11 +198,6 @@ func pointer[T any](value T) *T {
 	return &value
 }
 
-func TestIngressProviderLabelKeysRemoved(t *testing.T) {
-	// gatewayPodLabelKeys replaced ingressProviderLabelKeys; keys come from
-	// rule label maps now (covered in pod_watcher_test.go).
-}
-
 func podTransformFromCacheOptions(t *testing.T, classifierCfg conf.ClassifierConfig) func(any) (any, error) {
 	t.Helper()
 	opts := CacheOptions(classifierCfg)
