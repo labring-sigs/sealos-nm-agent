@@ -19,7 +19,7 @@ type handlerTestClassifier struct {
 	podMeta      map[string]structsapi.PodMeta
 	exposedPorts map[string]map[uint32]struct{}
 	nodePorts    map[string]map[uint32]struct{}
-	ingressAddrs map[string]struct{}
+	gatewayPods  map[string][]modules.GatewayPodPolicy
 }
 
 func (c *handlerTestClassifier) GetAddrType(addr string) (modules.AddrType, error) {
@@ -45,9 +45,9 @@ func (c *handlerTestClassifier) IsPortNodePort(podAddr string, podPort uint32) (
 	return nodePort, nil
 }
 
-func (c *handlerTestClassifier) IsIngressProviderAddr(addr string) (bool, error) {
-	_, isProvider := c.ingressAddrs[addr]
-	return isProvider, nil
+func (c *handlerTestClassifier) GetGatewayPodPolicies(addr string) ([]modules.GatewayPodPolicy, bool, error) {
+	policies, isGateway := c.gatewayPods[addr]
+	return policies, isGateway, nil
 }
 
 type recordedPodTraffic struct {
@@ -85,15 +85,29 @@ func (s *recordingTrafficStore) podTraffic() []recordedPodTraffic {
 const (
 	backendPodAddr = "10.0.0.2"
 	gatewayPodAddr = "10.0.0.3"
+	sshgatePodAddr = "10.0.0.4"
 	nodeAddr       = "192.0.2.10"
 	worldAddr      = "8.8.8.8"
 )
 
+// exposedIngressPolicy mirrors the default Higress rule: only responses from
+// Ingress-exposed ports are accounted.
+var exposedIngressPolicy = modules.GatewayPodPolicy{RequireExposedPort: true}
+
+// sshgatePolicy mirrors the default DevBox sshgate rule: responses from source
+// port 22 are accounted regardless of Ingress exposure.
+func sshgatePolicy() modules.GatewayPodPolicy {
+	return modules.GatewayPodPolicy{SrcPorts: map[uint32]struct{}{22: {}}}
+}
+
+func sshgateAnyPortPolicy() modules.GatewayPodPolicy {
+	return modules.GatewayPodPolicy{}
+}
+
 // newPodEgressHandler builds a handler whose backend pod has port 8080
-// registered as an ingress-exposed port, and whose destination is dstAddr with
-// the given address type. dstIsIngressProvider marks dstAddr as an ingress
-// provider pod address.
-func newPodEgressHandler(t *testing.T, dstAddr string, dstAddrType modules.AddrType, dstIsIngressProvider bool) (*TrafficEventHandler, *recordingTrafficStore) {
+// registered as an ingress-exposed port. dstAddr gets dstAddrType and the given
+// gateway policies (nil/absent means an ordinary pod, not a gateway).
+func newPodEgressHandler(t *testing.T, dstAddr string, dstAddrType modules.AddrType, gatewayPolicies ...[]modules.GatewayPodPolicy) (*TrafficEventHandler, *recordingTrafficStore) {
 	t.Helper()
 	classifier := &handlerTestClassifier{
 		addrTypes: map[string]modules.AddrType{
@@ -107,12 +121,11 @@ func newPodEgressHandler(t *testing.T, dstAddr string, dstAddrType modules.AddrT
 		exposedPorts: map[string]map[uint32]struct{}{
 			backendPodAddr: {8080: {}},
 		},
-		nodePorts: map[string]map[uint32]struct{}{},
+		nodePorts:   map[string]map[uint32]struct{}{},
+		gatewayPods: map[string][]modules.GatewayPodPolicy{},
 	}
-	if dstIsIngressProvider {
-		classifier.ingressAddrs = map[string]struct{}{dstAddr: {}}
-	} else {
-		classifier.ingressAddrs = map[string]struct{}{}
+	if len(gatewayPolicies) > 0 && len(gatewayPolicies[0]) > 0 {
+		classifier.gatewayPods[dstAddr] = gatewayPolicies[0]
 	}
 	store := &recordingTrafficStore{}
 	h := &TrafficEventHandler{
@@ -124,12 +137,29 @@ func newPodEgressHandler(t *testing.T, dstAddr string, dstAddrType modules.AddrT
 	return h, store
 }
 
+// handlerTestClassifierOf extracts the test classifier. It panics on a foreign
+// classifier so a wiring mistake fails the test instead of silently passing.
+func handlerTestClassifierOf(h *TrafficEventHandler) *handlerTestClassifier {
+	classifier, ok := h.Classifier.(*handlerTestClassifier)
+	if !ok || classifier == nil {
+		panic("handler classifier must be a *handlerTestClassifier in tests")
+	}
+	return classifier
+}
+
 // useNodePortOnly re-registers the backend port as a node port instead of an
 // ingress-exposed port.
 func useNodePortOnly(h *TrafficEventHandler) {
-	classifier := h.Classifier.(*handlerTestClassifier)
+	classifier := handlerTestClassifierOf(h)
 	classifier.exposedPorts = map[string]map[uint32]struct{}{}
 	classifier.nodePorts = map[string]map[uint32]struct{}{backendPodAddr: {8080: {}}}
+}
+
+// clearExposedPorts removes the ingress-exposed port registration from the
+// backend pod.
+func clearExposedPorts(h *TrafficEventHandler) {
+	classifier := handlerTestClassifierOf(h)
+	classifier.exposedPorts = map[string]map[uint32]struct{}{}
 }
 
 func podEgressItem(srcAddr string, srcPort uint32, dstAddr string, bytes uint32) *structsapi.RawTraffic {
@@ -143,7 +173,7 @@ func podEgressItem(srcAddr string, srcPort uint32, dstAddr string, bytes uint32)
 }
 
 func TestHandlePodEgressItemAccountsTrafficToIngressProvider(t *testing.T) {
-	h, store := newPodEgressHandler(t, gatewayPodAddr, modules.AddrTypePod, true)
+	h, store := newPodEgressHandler(t, gatewayPodAddr, modules.AddrTypePod, []modules.GatewayPodPolicy{exposedIngressPolicy})
 
 	require.NoError(t, h.handlePodEgressItem(context.Background(), podEgressItem(backendPodAddr, 8080, gatewayPodAddr, 100)))
 
@@ -156,16 +186,26 @@ func TestHandlePodEgressItemAccountsTrafficToIngressProvider(t *testing.T) {
 }
 
 func TestHandlePodEgressItemSkipsOrdinaryPodTraffic(t *testing.T) {
-	h, store := newPodEgressHandler(t, gatewayPodAddr, modules.AddrTypePod, false)
+	h, store := newPodEgressHandler(t, gatewayPodAddr, modules.AddrTypePod)
 
 	require.NoError(t, h.handlePodEgressItem(context.Background(), podEgressItem(backendPodAddr, 8080, gatewayPodAddr, 100)))
 
 	assert.Empty(t, store.podTraffic(), "pod-to-pod traffic must not be accounted")
 }
 
+func TestHandlePodEgressItemSkipsGatewayPodWithoutPolicies(t *testing.T) {
+	// A gateway pod whose policies were not (yet) registered behaves like an
+	// ordinary pod.
+	h, store := newPodEgressHandler(t, gatewayPodAddr, modules.AddrTypePod, []modules.GatewayPodPolicy{})
+
+	require.NoError(t, h.handlePodEgressItem(context.Background(), podEgressItem(backendPodAddr, 8080, gatewayPodAddr, 100)))
+
+	assert.Empty(t, store.podTraffic())
+}
+
 func TestHandlePodEgressItemRequiresExposedPortForIngressProvider(t *testing.T) {
-	h, store := newPodEgressHandler(t, gatewayPodAddr, modules.AddrTypePod, true)
-	h.Classifier.(*handlerTestClassifier).exposedPorts = map[string]map[uint32]struct{}{}
+	h, store := newPodEgressHandler(t, gatewayPodAddr, modules.AddrTypePod, []modules.GatewayPodPolicy{exposedIngressPolicy})
+	clearExposedPorts(h)
 
 	require.NoError(t, h.handlePodEgressItem(context.Background(), podEgressItem(backendPodAddr, 8080, gatewayPodAddr, 100)))
 
@@ -173,16 +213,16 @@ func TestHandlePodEgressItemRequiresExposedPortForIngressProvider(t *testing.T) 
 }
 
 func TestHandlePodEgressItemSkipsNodePortTrafficToIngressProvider(t *testing.T) {
-	h, store := newPodEgressHandler(t, gatewayPodAddr, modules.AddrTypePod, true)
+	h, store := newPodEgressHandler(t, gatewayPodAddr, modules.AddrTypePod, []modules.GatewayPodPolicy{exposedIngressPolicy})
 	useNodePortOnly(h)
 
 	require.NoError(t, h.handlePodEgressItem(context.Background(), podEgressItem(backendPodAddr, 8080, gatewayPodAddr, 100)))
 
-	assert.Empty(t, store.podTraffic(), "nodeport traffic must not be treated as ingress traffic just because its destination is an ingress provider pod")
+	assert.Empty(t, store.podTraffic(), "nodeport traffic must not be treated as ingress traffic just because its destination is a gateway pod")
 }
 
 func TestHandlePodEgressItemAccountsNodePortTrafficToNode(t *testing.T) {
-	h, store := newPodEgressHandler(t, nodeAddr, modules.AddrTypeNode, false)
+	h, store := newPodEgressHandler(t, nodeAddr, modules.AddrTypeNode)
 	useNodePortOnly(h)
 
 	require.NoError(t, h.handlePodEgressItem(context.Background(), podEgressItem(backendPodAddr, 8080, nodeAddr, 100)))
@@ -194,7 +234,7 @@ func TestHandlePodEgressItemAccountsNodePortTrafficToNode(t *testing.T) {
 }
 
 func TestHandlePodEgressItemKeepsWorldTraffic(t *testing.T) {
-	h, store := newPodEgressHandler(t, worldAddr, modules.AddrTypeWorld, true)
+	h, store := newPodEgressHandler(t, worldAddr, modules.AddrTypeWorld, []modules.GatewayPodPolicy{exposedIngressPolicy})
 
 	require.NoError(t, h.handlePodEgressItem(context.Background(), podEgressItem(backendPodAddr, 8080, worldAddr, 100)))
 
@@ -205,18 +245,18 @@ func TestHandlePodEgressItemKeepsWorldTraffic(t *testing.T) {
 }
 
 func TestHandlePodEgressItemRequiresPodTypeForIngressProvider(t *testing.T) {
-	// hostPort mode: an ingress provider destination that is not classified as
-	// a pod address must not fall back to the host network mode
-	h, store := newPodEgressHandler(t, nodeAddr, modules.AddrTypeNode, true)
+	// hostPort mode: a gateway destination that is not classified as a pod
+	// address must not fall back to the host network mode
+	h, store := newPodEgressHandler(t, nodeAddr, modules.AddrTypeNode, []modules.GatewayPodPolicy{exposedIngressPolicy})
 
 	require.NoError(t, h.handlePodEgressItem(context.Background(), podEgressItem(backendPodAddr, 8080, nodeAddr, 100)))
 
-	assert.Empty(t, store.podTraffic(), "ingress traffic in hostPort mode must be destined for a pod address")
+	assert.Empty(t, store.podTraffic(), "gateway traffic in hostPort mode must be destined for a pod address")
 }
 
 func TestHandlePodEgressItemAccountsHostNetworkIngressTraffic(t *testing.T) {
 	// host network mode: the ingress controller is a non-pod address
-	h, store := newPodEgressHandler(t, nodeAddr, modules.AddrTypeNode, false)
+	h, store := newPodEgressHandler(t, nodeAddr, modules.AddrTypeNode)
 
 	require.NoError(t, h.handlePodEgressItem(context.Background(), podEgressItem(backendPodAddr, 8080, nodeAddr, 100)))
 
@@ -224,4 +264,88 @@ func TestHandlePodEgressItemAccountsHostNetworkIngressTraffic(t *testing.T) {
 	require.Len(t, records, 1)
 	assert.Equal(t, "10.0.0.2/src:port-8080", records[0].hash)
 	assert.Equal(t, "src:port-8080", records[0].meta.TrafficTag)
+}
+
+func TestHandlePodEgressItemAccountsSSHGateTrafficFromSrcPort(t *testing.T) {
+	// DevBox sshgate: no Ingress exposure, only responses from source port 22.
+	h, store := newPodEgressHandler(t, sshgatePodAddr, modules.AddrTypePod, []modules.GatewayPodPolicy{sshgatePolicy()})
+
+	require.NoError(t, h.handlePodEgressItem(context.Background(), podEgressItem(backendPodAddr, 22, sshgatePodAddr, 100)))
+
+	records := store.podTraffic()
+	require.Len(t, records, 1)
+	assert.Equal(t, "10.0.0.2/src:port-22", records[0].hash)
+	assert.Equal(t, uint64(100), records[0].metric.SentBytes)
+}
+
+func TestHandlePodEgressItemSkipsSSHGateTrafficFromOtherPorts(t *testing.T) {
+	h, store := newPodEgressHandler(t, sshgatePodAddr, modules.AddrTypePod, []modules.GatewayPodPolicy{sshgatePolicy()})
+
+	require.NoError(t, h.handlePodEgressItem(context.Background(), podEgressItem(backendPodAddr, 8080, sshgatePodAddr, 100)))
+
+	assert.Empty(t, store.podTraffic(), "non-SSH responses to the sshgate must not be accounted")
+}
+
+func TestHandlePodEgressItemSkipsSSHGateTrafficWithoutSrcPortRestrictionPolicy(t *testing.T) {
+	// A policy with no restrictions (empty SrcPorts, no RequireExposedPort)
+	// accounts any response port.
+	h, store := newPodEgressHandler(t, sshgatePodAddr, modules.AddrTypePod, []modules.GatewayPodPolicy{sshgateAnyPortPolicy()})
+
+	require.NoError(t, h.handlePodEgressItem(context.Background(), podEgressItem(backendPodAddr, 8080, sshgatePodAddr, 100)))
+
+	records := store.podTraffic()
+	require.Len(t, records, 1)
+	assert.Equal(t, uint64(100), records[0].metric.SentBytes)
+}
+
+func TestHandlePodEgressItemRequiresOnlyOnePolicyToMatch(t *testing.T) {
+	// Multiple policies are OR-ed; the sshgate-style policy matches even when
+	// the ingress-exposed one does not.
+	h, store := newPodEgressHandler(t, sshgatePodAddr, modules.AddrTypePod, []modules.GatewayPodPolicy{
+		exposedIngressPolicy,
+		sshgatePolicy(),
+	})
+
+	require.NoError(t, h.handlePodEgressItem(context.Background(), podEgressItem(backendPodAddr, 22, sshgatePodAddr, 100)))
+
+	records := store.podTraffic()
+	require.Len(t, records, 1)
+	assert.Equal(t, uint64(100), records[0].metric.SentBytes)
+}
+
+func TestHandlePodEgressItemSkipsWhenNoPolicyMatches(t *testing.T) {
+	h, store := newPodEgressHandler(t, sshgatePodAddr, modules.AddrTypePod, []modules.GatewayPodPolicy{
+		exposedIngressPolicy,
+		sshgatePolicy(),
+	})
+	clearExposedPorts(h)
+
+	require.NoError(t, h.handlePodEgressItem(context.Background(), podEgressItem(backendPodAddr, 8080, sshgatePodAddr, 100)))
+
+	assert.Empty(t, store.podTraffic(), "traffic that matches no gateway policy must not be accounted")
+}
+
+func TestGatewayPodPolicyMatches(t *testing.T) {
+	assert.True(t, exposedIngressPolicy.Matches(8080, true))
+	assert.False(t, exposedIngressPolicy.Matches(8080, false))
+	assert.False(t, exposedIngressPolicy.Matches(22, true))
+
+	assert.True(t, sshgatePolicy().Matches(22, false))
+	assert.True(t, sshgatePolicy().Matches(22, true))
+	assert.False(t, sshgatePolicy().Matches(8080, true))
+
+	assert.True(t, sshgateAnyPortPolicy().Matches(12345, false))
+}
+
+func TestGatewayPodPolicyEqual(t *testing.T) {
+	a := sshgatePolicy()
+	b := sshgatePolicy()
+	assert.True(t, a.Equal(b))
+
+	b.SrcPorts[2222] = struct{}{}
+	assert.False(t, a.Equal(b))
+
+	c := modules.GatewayPodPolicy{RequireExposedPort: true}
+	assert.False(t, sshgatePolicy().Equal(c))
+	assert.True(t, c.Equal(modules.GatewayPodPolicy{RequireExposedPort: true}))
 }

@@ -255,12 +255,13 @@ func startClassifier() error {
 	} else {
 		mockConfig := globalConfig.MockConfig
 		cfg := mock.DummyClassifierConfig{
-			PodAddr:             mockConfig.TrackedPodIP,
-			HostAddr:            mockConfig.TrackedHostIP,
-			WorldAddr:           mockConfig.TrackedWorldIP,
-			SkippedAddr:         mockConfig.TrackedSkippedIP,
-			IngressProviderAddr: mockConfig.TrackedIngressProviderIP,
-			PodPort:             mockConfig.TrackedExposedPort,
+			PodAddr:           mockConfig.TrackedPodIP,
+			HostAddr:          mockConfig.TrackedHostIP,
+			WorldAddr:         mockConfig.TrackedWorldIP,
+			SkippedAddr:       mockConfig.TrackedSkippedIP,
+			GatewayPodAddr:    mockConfig.TrackedGatewayPod,
+			TrackedPodPort:    mockConfig.TrackedExposedPort,
+			GatewayPodSrcPort: mockConfig.TrackedExposedPort,
 		}
 		c := mock.NewDummyClassifier(cfg)
 		mainClassifier = c
@@ -341,13 +342,12 @@ func startNetnsWatcher(ctx context.Context) (error, func()) {
 
 func startPodWatcher() error {
 	p := k8s_watcher.PodWatcherParams{
-		ParentLogger:                  mainLogger,
-		Client:                        mainMgr.GetClient(),
-		Scheme:                        mainMgr.GetScheme(),
-		Classifier:                    mainClassifier,
-		PodWatcherConfig:              globalConfig.PodWatcherConfig,
-		IngressProviderLabelSelectors: globalConfig.ClassifierConfig.IngressProviderLabelSelectors,
-		IngressProviderNamespaces:     globalConfig.ClassifierConfig.IngressProviderNamespaces,
+		ParentLogger:     mainLogger,
+		Client:           mainMgr.GetClient(),
+		Scheme:           mainMgr.GetScheme(),
+		Classifier:       mainClassifier,
+		PodWatcherConfig: globalConfig.PodWatcherConfig,
+		GatewayPods:      globalConfig.ClassifierConfig.GatewayPods,
 	}
 	w, err := k8s_watcher.NewPodWatcher(p)
 	if err != nil {

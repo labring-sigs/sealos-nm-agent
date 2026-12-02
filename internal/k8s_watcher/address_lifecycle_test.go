@@ -26,17 +26,17 @@ import (
 type recordingClassifier struct {
 	modules.Classifier
 
-	mu           sync.Mutex
-	pods         map[string]structs.PodMeta
-	ciliumAddrs  map[string]struct{}
-	ingressAddrs map[string]struct{}
+	mu          sync.Mutex
+	pods        map[string]structs.PodMeta
+	ciliumAddrs map[string]struct{}
+	gatewayPods map[string][]modules.GatewayPodPolicy
 }
 
 func newRecordingClassifier() *recordingClassifier {
 	return &recordingClassifier{
-		pods:         make(map[string]structs.PodMeta),
-		ciliumAddrs:  make(map[string]struct{}),
-		ingressAddrs: make(map[string]struct{}),
+		pods:        make(map[string]structs.PodMeta),
+		ciliumAddrs: make(map[string]struct{}),
+		gatewayPods: make(map[string][]modules.GatewayPodPolicy),
 	}
 }
 
@@ -52,30 +52,30 @@ func (c *recordingClassifier) UnregisterPod(addr string) error {
 	defer c.mu.Unlock()
 	delete(c.pods, addr)
 	// mirrors RawTrafficClassifier: an address that is no longer a pod must not
-	// stay marked as an ingress provider
-	delete(c.ingressAddrs, addr)
+	// stay marked as a gateway pod
+	delete(c.gatewayPods, addr)
 	return nil
 }
 
-func (c *recordingClassifier) RegisterIngressProviderAddr(addr string) error {
+func (c *recordingClassifier) RegisterGatewayPod(addr string, policies []modules.GatewayPodPolicy) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.ingressAddrs[addr] = struct{}{}
+	c.gatewayPods[addr] = policies
 	return nil
 }
 
-func (c *recordingClassifier) UnregisterIngressProviderAddr(addr string) error {
+func (c *recordingClassifier) UnregisterGatewayPod(addr string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	delete(c.ingressAddrs, addr)
+	delete(c.gatewayPods, addr)
 	return nil
 }
 
-func (c *recordingClassifier) IsIngressProviderAddr(addr string) (bool, error) {
+func (c *recordingClassifier) GetGatewayPodPolicies(addr string) ([]modules.GatewayPodPolicy, bool, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	_, exists := c.ingressAddrs[addr]
-	return exists, nil
+	policies, exists := c.gatewayPods[addr]
+	return policies, exists, nil
 }
 
 func (c *recordingClassifier) RegisterCiliumHostAddr(addr string) error {
@@ -106,10 +106,10 @@ func (c *recordingClassifier) hasCiliumAddr(addr string) bool {
 	return exists
 }
 
-func (c *recordingClassifier) hasIngressAddr(addr string) bool {
+func (c *recordingClassifier) hasGatewayPod(addr string) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	_, exists := c.ingressAddrs[addr]
+	_, exists := c.gatewayPods[addr]
 	return exists
 }
 

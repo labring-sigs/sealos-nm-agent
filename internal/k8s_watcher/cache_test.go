@@ -198,12 +198,9 @@ func pointer[T any](value T) *T {
 	return &value
 }
 
-func TestIngressProviderLabelKeys(t *testing.T) {
-	assert.Equal(t,
-		[]string{"gateway.example.com/name", "app"},
-		ingressProviderLabelKeys([]string{"gateway.example.com/name=gw", "app=higress-gateway"}),
-	)
-	assert.Empty(t, ingressProviderLabelKeys([]string{"", "not a selector"}))
+func TestIngressProviderLabelKeysRemoved(t *testing.T) {
+	// gatewayPodLabelKeys replaced ingressProviderLabelKeys; keys come from
+	// rule label maps now (covered in pod_watcher_test.go).
 }
 
 func podTransformFromCacheOptions(t *testing.T, classifierCfg conf.ClassifierConfig) func(any) (any, error) {
@@ -219,17 +216,20 @@ func podTransformFromCacheOptions(t *testing.T, classifierCfg conf.ClassifierCon
 	return nil
 }
 
-func TestCacheOptionsKeepsIngressProviderLabelKeys(t *testing.T) {
+func TestCacheOptionsKeepsGatewayPodLabelKeys(t *testing.T) {
 	transform := podTransformFromCacheOptions(t, conf.ClassifierConfig{
-		IngressProviderLabelSelectors: []string{"gateway.example.com/name=gw", "app=higress-gateway"},
+		GatewayPods: conf.GatewayPodRules{
+			{Namespace: "ingress", Labels: map[string]string{"app": "higress-gateway"}},
+			{Namespace: "devbox-system", Labels: map[string]string{"app.kubernetes.io/name": "sshgate"}},
+		},
 	})
 	pod := &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{
-			Name: "gateway", Namespace: "default",
+			Name: "gateway", Namespace: "ingress",
 			Labels: map[string]string{
-				"gateway.example.com/name": "gw",
-				"app":                      "higress-gateway",
-				"unused":                   "value",
+				"app":                    "higress-gateway",
+				"app.kubernetes.io/name": "sshgate",
+				"unused":                 "value",
 			},
 		},
 		Status: corev1.PodStatus{PodIP: "10.0.0.2"},
@@ -239,24 +239,28 @@ func TestCacheOptionsKeepsIngressProviderLabelKeys(t *testing.T) {
 	require.NoError(t, err)
 	slim, ok := transformed.(*corev1.Pod)
 	require.True(t, ok)
-	assert.Equal(t, "gw", slim.Labels["gateway.example.com/name"])
 	assert.Equal(t, "higress-gateway", slim.Labels["app"])
+	assert.Equal(t, "sshgate", slim.Labels["app.kubernetes.io/name"])
 	assert.NotContains(t, slim.Labels, "unused")
 }
 
-func TestCacheOptionsDefaultKeepsHigressGatewayLabel(t *testing.T) {
-	transform := podTransformFromCacheOptions(t, conf.NewClassifierConfig())
-	pod := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "higress-gateway",
-			Namespace: "ingress",
-			Labels:    map[string]string{"app.kubernetes.io/name": "higress-gateway"},
-		},
-	}
+func TestCacheOptionsDefaultKeepsHigressAndSSHGateLabelKeys(t *testing.T) {
+	// The default rule set's label keys must survive the transform.
+	assert.ElementsMatch(t,
+		[]string{"app", "app.kubernetes.io/name"},
+		gatewayPodLabelKeys(conf.NewClassifierConfig().GatewayPods),
+	)
+}
 
-	transformed, err := transform(pod)
+func TestTransformPodKeepsHostNetwork(t *testing.T) {
+	pod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Name: "gw", Namespace: "ingress"},
+		Spec:       corev1.PodSpec{HostNetwork: true},
+		Status:     corev1.PodStatus{PodIP: "192.0.2.1"},
+	}
+	transformed, err := transformPod(pod)
 	require.NoError(t, err)
 	slim, ok := transformed.(*corev1.Pod)
 	require.True(t, ok)
-	assert.Equal(t, "higress-gateway", slim.Labels["app.kubernetes.io/name"])
+	assert.True(t, slim.Spec.HostNetwork)
 }

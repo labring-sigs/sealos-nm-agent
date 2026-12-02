@@ -102,10 +102,9 @@ func (h *TrafficEventHandler) handlePodEgress(ctx context.Context) error {
 }
 
 // handlePodEgressItem accounts the outbound traffic of a decoded pod egress
-// event. Traffic destined for an ingress provider pod (hostPort ingress) is
-// treated as outbound traffic as well; other pod-to-pod traffic is skipped.
-// The destination is checked against the ingress provider set regardless of
-// its address type so that the ingress mode is selected before accounting.
+// event. Traffic destined for a pod-network gateway pod (e.g. Higress gateway
+// or DevBox sshgate) is evaluated against its registered policies; ordinary
+// pod-to-pod traffic is skipped before touching pod metadata or port tables.
 func (h *TrafficEventHandler) handlePodEgressItem(ctx context.Context, item *structsapi.RawTraffic) error {
 	srcAddrType, err := h.GetAddrType(item.Meta.Src.IP)
 	if err != nil {
@@ -121,16 +120,22 @@ func (h *TrafficEventHandler) handlePodEgressItem(ctx context.Context, item *str
 	if srcAddrType != modules.AddrTypePod {
 		return nil
 	}
+	var gatewayPolicies []modules.GatewayPodPolicy
 	switch dstAddrType {
-	case modules.AddrTypeWorld, modules.AddrTypeHost, modules.AddrTypeCiliumHost, modules.AddrTypeNode, modules.AddrTypePod:
+	case modules.AddrTypeWorld, modules.AddrTypeHost, modules.AddrTypeCiliumHost, modules.AddrTypeNode:
+	case modules.AddrTypePod:
+		policies, isGatewayPod, err := h.GetGatewayPodPolicies(item.Meta.Dst.IP)
+		if err != nil {
+			return err
+		}
+		if !isGatewayPod || len(policies) == 0 {
+			return nil
+		}
+		gatewayPolicies = policies
 	default:
 		return nil
 	}
-	dstIsIngressProvider, err := h.IsIngressProviderAddr(item.Meta.Dst.IP)
-	if err != nil {
-		return err
-	}
-	return h.handleOutboundTrafficFromPod(ctx, item.Meta.Src, dstAddrType, dstIsIngressProvider, item)
+	return h.handleOutboundTrafficFromPod(ctx, item.Meta.Src, dstAddrType, gatewayPolicies, item)
 }
 
 func (h *TrafficEventHandler) handlePodEgressNotis(ctx context.Context) error {
@@ -245,7 +250,7 @@ func (h *TrafficEventHandler) dumpPodEgress(ctx context.Context) error {
 	}
 }
 
-func (h *TrafficEventHandler) handleOutboundTrafficFromPod(ctx context.Context, addrInfo structsapi.RawTrafficAddrInfo, dstAddrType modules.AddrType, dstIsIngressProvider bool, item *structsapi.RawTraffic) error {
+func (h *TrafficEventHandler) handleOutboundTrafficFromPod(ctx context.Context, addrInfo structsapi.RawTrafficAddrInfo, dstAddrType modules.AddrType, gatewayPolicies []modules.GatewayPodPolicy, item *structsapi.RawTraffic) error {
 	podAddr := addrInfo.IP
 	podPort := addrInfo.Port
 	podMeta, exists := h.GetPodMeta(podAddr)
@@ -265,32 +270,36 @@ func (h *TrafficEventHandler) handleOutboundTrafficFromPod(ctx context.Context, 
 		}
 		return nil
 	}
-	// check if the outbound traffic from exposed ports
+	// Pod-network gateway path (hostPort mode): evaluate registered gateway policies.
+	if dstAddrType == modules.AddrTypePod {
+		var isFromExposedPort bool
+		var checkedExposed bool
+		for _, policy := range gatewayPolicies {
+			if policy.RequireExposedPort && !checkedExposed {
+				var err error
+				isFromExposedPort, err = h.IsPortExposed(podAddr, podPort)
+				if err != nil {
+					return err
+				}
+				checkedExposed = true
+			}
+			if policy.Matches(podPort, isFromExposedPort) {
+				tag := taglib.GetTagSrcPortN(podPort)
+				return h.updatePodMetric(ctx, podAddr, *tag, podMeta, podMetric)
+			}
+		}
+		return nil
+	}
+	// Host-network gateway and NodePort paths: traffic returns via a non-pod address.
 	isFromExposedPort, err := h.IsPortExposed(podAddr, podPort)
 	if err != nil {
 		return err
 	}
-	// check if the outbound traffic from node ports
 	isFromNodePort, err := h.IsPortNodePort(podAddr, podPort)
 	if err != nil {
 		return err
 	}
-	// traffic from an exposed port is the response to ingress traffic, which is
-	// determined by exactly one of two modes:
-	// - hostPort mode: the destination is an ingress provider pod, so the
-	//   traffic must be destined for a pod address;
-	// - host network mode: the ingress controller runs on the host network, so
-	//   the traffic must be destined for a non-pod address
-	var isIngressTraffic bool
-	if dstIsIngressProvider {
-		isIngressTraffic = isFromExposedPort && dstAddrType == modules.AddrTypePod
-	} else {
-		isIngressTraffic = isFromExposedPort && dstAddrType != modules.AddrTypePod
-	}
-	// traffic from a node port is the response to nodeport traffic; it is sent
-	// back to the client through its node and is never destined for a pod
-	isNodePortTraffic := isFromNodePort && dstAddrType != modules.AddrTypePod
-	if isIngressTraffic || isNodePortTraffic {
+	if isFromExposedPort || isFromNodePort {
 		tag := taglib.GetTagSrcPortN(podPort)
 		if err := h.updatePodMetric(ctx, podAddr, *tag, podMeta, podMetric); err != nil {
 			return err

@@ -8,14 +8,15 @@ import (
 )
 
 type DummyClassifierConfig struct {
-	PodAddr             string
-	HostAddr            string
-	WorldAddr           string
-	NodeAddr            string
-	SkippedAddr         string
-	CiliumHostAddrs     []string
-	IngressProviderAddr string
-	PodPort             uint32 // only useful if PodAddr is set
+	PodAddr           string
+	HostAddr          string
+	WorldAddr         string
+	NodeAddr          string
+	SkippedAddr       string
+	CiliumHostAddrs   []string
+	GatewayPodAddr    string
+	TrackedPodPort    uint32 // exposed port only useful if PodAddr is set
+	GatewayPodSrcPort uint32 // gateway policy src port only useful if GatewayPodAddr is set
 }
 
 type DummyClassifier struct {
@@ -48,7 +49,7 @@ func (c *DummyClassifier) RegisterExposedPort(podAddr string, podPort uint32) er
 	if podAddr != c.PodAddr {
 		return nil
 	}
-	if c.PodPort != 0 && podPort != c.PodPort {
+	if c.TrackedPodPort != 0 && podPort != c.TrackedPodPort {
 		return nil
 	}
 	log.Printf("register exposed port %v for addr %v", podPort, podAddr)
@@ -59,7 +60,7 @@ func (c *DummyClassifier) UnregisterExposedPort(podAddr string, podPort uint32) 
 	if podAddr != c.PodAddr {
 		return nil
 	}
-	if c.PodPort != 0 && podPort != c.PodPort {
+	if c.TrackedPodPort != 0 && podPort != c.TrackedPodPort {
 		return nil
 	}
 	log.Printf("unregister exposed port %v for addr %v", podPort, podAddr)
@@ -70,7 +71,7 @@ func (c *DummyClassifier) RegisterNodePort(podAddr string, podPort uint32) error
 	if podAddr != c.PodAddr {
 		return nil
 	}
-	if c.PodPort != 0 && podPort != c.PodPort {
+	if c.TrackedPodPort != 0 && podPort != c.TrackedPodPort {
 		return nil
 	}
 	log.Printf("register node port %v for addr %v", podPort, podAddr)
@@ -81,7 +82,7 @@ func (c *DummyClassifier) UnregisterNodePort(podAddr string, podPort uint32) err
 	if podAddr != c.PodAddr {
 		return nil
 	}
-	if c.PodPort != 0 && podPort != c.PodPort {
+	if c.TrackedPodPort != 0 && podPort != c.TrackedPodPort {
 		return nil
 	}
 	log.Printf("unregister exposed port %v for addr %v", podPort, podAddr)
@@ -124,19 +125,19 @@ func (c *DummyClassifier) UnregisterCiliumHostAddr(hostAddr string) error {
 	return nil
 }
 
-func (c *DummyClassifier) RegisterIngressProviderAddr(addr string) error {
-	if addr != c.IngressProviderAddr {
+func (c *DummyClassifier) RegisterGatewayPod(addr string, policies []modules.GatewayPodPolicy) error {
+	if addr != c.GatewayPodAddr {
 		return nil
 	}
-	log.Printf("register ingress provider addr %v", addr)
+	log.Printf("register gateway pod addr %v with %v policies", addr, len(policies))
 	return nil
 }
 
-func (c *DummyClassifier) UnregisterIngressProviderAddr(addr string) error {
-	if addr != c.IngressProviderAddr {
+func (c *DummyClassifier) UnregisterGatewayPod(addr string) error {
+	if addr != c.GatewayPodAddr {
 		return nil
 	}
-	log.Printf("unregister ingress provider addr %v", addr)
+	log.Printf("unregister gateway pod addr %v", addr)
 	return nil
 }
 
@@ -151,11 +152,15 @@ func (c *DummyClassifier) IsPodAddr(addr string) (bool, error) {
 	return false, nil
 }
 
-func (c *DummyClassifier) IsIngressProviderAddr(addr string) (bool, error) {
-	if addr != "" && addr == c.IngressProviderAddr {
-		return true, nil
+func (c *DummyClassifier) GetGatewayPodPolicies(addr string) ([]modules.GatewayPodPolicy, bool, error) {
+	if addr != "" && addr == c.GatewayPodAddr {
+		var srcPorts map[uint32]struct{}
+		if c.GatewayPodSrcPort != 0 {
+			srcPorts = map[uint32]struct{}{c.GatewayPodSrcPort: {}}
+		}
+		return []modules.GatewayPodPolicy{{SrcPorts: srcPorts}}, true, nil
 	}
-	return false, nil
+	return nil, false, nil
 }
 
 func (c *DummyClassifier) IsHostAddr(addr string) (bool, error) {
@@ -187,14 +192,14 @@ func (c *DummyClassifier) IsWorldAddr(addr string) (bool, error) {
 }
 
 func (c *DummyClassifier) IsPortExposed(podAddr string, podPort uint32) (bool, error) {
-	if podAddr == c.PodAddr && podPort == c.PodPort {
+	if podAddr == c.PodAddr && podPort == c.TrackedPodPort {
 		return true, nil
 	}
 	return false, nil
 }
 
 func (c *DummyClassifier) IsPortNodePort(podAddr string, podPort uint32) (bool, error) {
-	if podAddr == c.PodAddr && podPort == c.PodPort {
+	if podAddr == c.PodAddr && podPort == c.TrackedPodPort {
 		return true, nil
 	}
 	return false, nil

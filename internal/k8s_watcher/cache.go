@@ -1,7 +1,7 @@
 package k8s_watcher
 
 import (
-	"log"
+	"slices"
 
 	ciliumv2 "github.com/cilium/cilium/pkg/k8s/apis/cilium.io/v2"
 	"github.com/dinoallo/sealos-networkmanager-agent/internal/conf"
@@ -10,7 +10,6 @@ import (
 	discoveryv1 "k8s.io/api/discovery/v1"
 	networkingv1 "k8s.io/api/networking/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	k8slabels "k8s.io/apimachinery/pkg/labels"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
@@ -34,7 +33,7 @@ func CacheOptions(classifierCfg conf.ClassifierConfig) cache.Options {
 		DefaultTransform: stripManagedFields,
 		ByObject: map[client.Object]cache.ByObject{
 			&corev1.Pod{}: {
-				Transform: newPodTransform(ingressProviderLabelKeys(classifierCfg.IngressProviderLabelSelectors)...),
+				Transform: newPodTransform(gatewayPodLabelKeys(classifierCfg.GatewayPods)...),
 			},
 			&corev1.Service{}: {
 				Transform: transformService,
@@ -66,7 +65,7 @@ func transformPod(obj any) (any, error) {
 
 // newPodTransform builds the pod cache transform. Besides the keys used by the
 // pod type classifier, it keeps the label keys referenced by the configured
-// ingress provider selectors so the pod watcher can match them.
+// gateway pod rules and Spec.HostNetwork so the pod watcher can match them.
 func newPodTransform(extraLabelKeys ...string) func(any) (any, error) {
 	labelKeys := make([]string, 0, len(cachedPodLabelKeys)+len(extraLabelKeys))
 	labelKeys = append(labelKeys, cachedPodLabelKeys...)
@@ -95,7 +94,8 @@ func newPodTransform(extraLabelKeys ...string) func(any) (any, error) {
 			TypeMeta:   pod.TypeMeta,
 			ObjectMeta: slimObjectMeta(pod.ObjectMeta, labelKeys...),
 			Spec: corev1.PodSpec{
-				Containers: containers,
+				HostNetwork: pod.Spec.HostNetwork,
+				Containers:  containers,
 			},
 			Status: corev1.PodStatus{
 				PodIP:  pod.Status.PodIP,
@@ -105,24 +105,24 @@ func newPodTransform(extraLabelKeys ...string) func(any) (any, error) {
 	}
 }
 
-// ingressProviderLabelKeys returns the label keys referenced by the configured
-// ingress provider selectors; these must survive the pod cache transform.
-func ingressProviderLabelKeys(selectors []string) []string {
-	keys := make([]string, 0, len(selectors))
-	for _, selectorStr := range selectors {
-		if selectorStr == "" {
-			continue
-		}
-		selector, err := k8slabels.Parse(selectorStr)
-		if err != nil {
-			log.Printf("invalid ingress provider label selector %q: %v", selectorStr, err)
-			continue
-		}
-		requirements, _ := selector.Requirements()
-		for _, requirement := range requirements {
-			keys = append(keys, requirement.Key())
+// gatewayPodLabelKeys returns the deduplicated label keys referenced by the
+// configured gateway pod rules; these must survive the pod cache transform.
+func gatewayPodLabelKeys(rules conf.GatewayPodRules) []string {
+	seen := make(map[string]struct{})
+	keys := make([]string, 0, len(rules))
+	for _, rule := range rules {
+		for key := range rule.Labels {
+			if key == "" {
+				continue
+			}
+			if _, ok := seen[key]; ok {
+				continue
+			}
+			seen[key] = struct{}{}
+			keys = append(keys, key)
 		}
 	}
+	slices.Sort(keys)
 	return keys
 }
 

@@ -11,7 +11,6 @@ import (
 	podlib "github.com/dinoallo/sealos-networkmanager-agent/pkg/pod"
 	"github.com/puzpuzpuz/xsync"
 	corev1 "k8s.io/api/core/v1"
-	k8slabels "k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -29,13 +28,10 @@ type PodWatcherParams struct {
 	*runtime.Scheme
 	modules.Classifier
 	conf.PodWatcherConfig
-	// IngressProviderLabelSelectors selects pods that provide ingress (e.g. the
-	// higress gateway). A pod must match every selector. When empty, no pod is
-	// treated as an ingress provider.
-	IngressProviderLabelSelectors []string
-	// IngressProviderNamespaces optionally restricts ingress provider pods to
-	// these namespaces. When empty, any namespace is allowed.
-	IngressProviderNamespaces []string
+	// GatewayPods lists rules selecting pod-network gateway pods (e.g. Higress
+	// gateway or DevBox sshgate). Rules are OR-ed; namespace and labels within
+	// a single rule are AND-ed.
+	GatewayPods conf.GatewayPodRules
 }
 
 type PodWatcher struct {
@@ -87,12 +83,12 @@ func (w *PodWatcher) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	if err := w.RegisterPod(addr, podMeta); err != nil {
 		return ctrl.Result{}, err
 	}
-	// keep the ingress provider address set in sync with the current pod state
-	if w.isIngressProviderPod(&pod) {
-		if err := w.RegisterIngressProviderAddr(addr); err != nil {
+	// Keep the gateway pod policy table in sync with the current pod state.
+	if policies := w.matchGatewayPodPolicies(&pod); len(policies) > 0 {
+		if err := w.RegisterGatewayPod(addr, policies); err != nil {
 			return ctrl.Result{}, err
 		}
-	} else if err := w.UnregisterIngressProviderAddr(addr); err != nil {
+	} else if err := w.UnregisterGatewayPod(addr); err != nil {
 		return ctrl.Result{}, err
 	}
 	w.podAddrs.Store(podHash, addr)
@@ -111,37 +107,57 @@ func (w *PodWatcher) unregisterPodAddress(podHash, currentAddr string) error {
 	return nil
 }
 
-// isIngressProviderPod reports whether the pod matches the configured ingress
-// provider namespace and label selectors. Malformed selectors never match so
-// that a typo cannot accidentally mark arbitrary pods as ingress providers.
-func (w *PodWatcher) isIngressProviderPod(pod *corev1.Pod) bool {
-	if pod == nil || len(w.IngressProviderLabelSelectors) == 0 {
-		return false
+// matchGatewayPodPolicies returns the accounting policies of every configured
+// gateway rule matching pod. Host-network pods are excluded because they use
+// the node IP and are already handled by the host-network traffic path.
+func (w *PodWatcher) matchGatewayPodPolicies(pod *corev1.Pod) []modules.GatewayPodPolicy {
+	if pod == nil || pod.Spec.HostNetwork || len(w.GatewayPods) == 0 {
+		return nil
 	}
-	if len(w.IngressProviderNamespaces) > 0 && !slices.Contains(w.IngressProviderNamespaces, pod.Namespace) {
-		return false
-	}
-	podLabels := k8slabels.Set(pod.GetLabels())
-	matched := false
-	for _, selectorStr := range w.IngressProviderLabelSelectors {
-		if selectorStr == "" {
+	podLabels := pod.GetLabels()
+	var policies []modules.GatewayPodPolicy
+	for _, rule := range w.GatewayPods {
+		if !ruleMatchesPod(rule, pod.Namespace, podLabels) {
 			continue
 		}
-		selector, err := k8slabels.Parse(selectorStr)
-		if err != nil {
-			w.Errorf("invalid ingress provider label selector %q: %v", selectorStr, err)
-			return false
+		var srcPorts map[uint32]struct{}
+		if len(rule.SrcPorts) > 0 {
+			srcPorts = make(map[uint32]struct{}, len(rule.SrcPorts))
+			for _, port := range rule.SrcPorts {
+				srcPorts[port] = struct{}{}
+			}
 		}
-		if !selector.Matches(podLabels) {
-			return false
-		}
-		matched = true
+		policies = append(policies, modules.GatewayPodPolicy{
+			RequireExposedPort: rule.ShouldRequireExposedPort(),
+			SrcPorts:           srcPorts,
+		})
 	}
-	return matched
+	return policies
 }
 
-// updateEventFilter enqueues a pod when its IP changes, or when it starts or
-// stops being an ingress provider without changing its IP.
+func ruleMatchesPod(rule conf.GatewayPodRule, namespace string, podLabels map[string]string) bool {
+	if len(rule.Labels) == 0 {
+		return false
+	}
+	if rule.Namespace != "" && rule.Namespace != namespace {
+		return false
+	}
+	for k, v := range rule.Labels {
+		if val, ok := podLabels[k]; !ok || val != v {
+			return false
+		}
+	}
+	return true
+}
+
+func gatewayPoliciesEqual(a, b []modules.GatewayPodPolicy) bool {
+	return slices.EqualFunc(a, b, func(x, y modules.GatewayPodPolicy) bool {
+		return x.Equal(y)
+	})
+}
+
+// updateEventFilter enqueues a pod when its IP, hostNetwork mode, or matched
+// gateway policies change.
 func (w *PodWatcher) updateEventFilter(ue event.UpdateEvent) bool {
 	oldPod, oldOK := ue.ObjectOld.(*corev1.Pod)
 	if !oldOK || oldPod == nil {
@@ -151,10 +167,10 @@ func (w *PodWatcher) updateEventFilter(ue event.UpdateEvent) bool {
 	if !newOK || newPod == nil {
 		return false
 	}
-	if oldPod.Status.PodIP != newPod.Status.PodIP {
+	if oldPod.Status.PodIP != newPod.Status.PodIP || oldPod.Spec.HostNetwork != newPod.Spec.HostNetwork {
 		return true
 	}
-	return w.isIngressProviderPod(oldPod) != w.isIngressProviderPod(newPod)
+	return !gatewayPoliciesEqual(w.matchGatewayPodPolicies(oldPod), w.matchGatewayPodPolicies(newPod))
 }
 
 func (w *PodWatcher) SetupWithManager(mgr ctrl.Manager) error {

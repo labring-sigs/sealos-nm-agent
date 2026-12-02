@@ -3,8 +3,8 @@ package classifier
 import (
 	"testing"
 
-	"github.com/dinoallo/sealos-networkmanager-agent/api/structs"
 	"github.com/dinoallo/sealos-networkmanager-agent/internal/conf"
+	"github.com/dinoallo/sealos-networkmanager-agent/modules"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -18,32 +18,33 @@ func newTestClassifier(t *testing.T) *RawTrafficClassifier {
 	return c
 }
 
-func TestIngressProviderAddrLifecycle(t *testing.T) {
+func TestGatewayPodAddrLifecycle(t *testing.T) {
 	c := newTestClassifier(t)
 
-	isProvider, err := c.IsIngressProviderAddr("10.0.0.2")
+	_, ok, err := c.GetGatewayPodPolicies("10.0.0.2")
 	require.NoError(t, err)
-	assert.False(t, isProvider)
+	assert.False(t, ok)
 
-	require.NoError(t, c.RegisterIngressProviderAddr("10.0.0.2"))
-	isProvider, err = c.IsIngressProviderAddr("10.0.0.2")
+	policies := []modules.GatewayPodPolicy{{RequireExposedPort: true}}
+	require.NoError(t, c.RegisterGatewayPod("10.0.0.2", policies))
+	got, ok, err := c.GetGatewayPodPolicies("10.0.0.2")
 	require.NoError(t, err)
-	assert.True(t, isProvider)
+	assert.True(t, ok)
+	assert.Len(t, got, 1)
 
-	require.NoError(t, c.UnregisterIngressProviderAddr("10.0.0.2"))
-	isProvider, err = c.IsIngressProviderAddr("10.0.0.2")
+	// unregistering the pod clears the gateway state as well
+	require.NoError(t, c.UnregisterPod("10.0.0.2"))
+	_, ok, err = c.GetGatewayPodPolicies("10.0.0.2")
 	require.NoError(t, err)
-	assert.False(t, isProvider)
+	assert.False(t, ok, "an address that is no longer a pod must not stay a gateway pod")
 }
 
-func TestUnregisterPodClearsIngressProviderAddr(t *testing.T) {
+func TestRegisterGatewayPodEmptyClears(t *testing.T) {
 	c := newTestClassifier(t)
-	require.NoError(t, c.RegisterPod("10.0.0.2", structs.PodMeta{Name: "gateway"}))
-	require.NoError(t, c.RegisterIngressProviderAddr("10.0.0.2"))
+	require.NoError(t, c.RegisterGatewayPod("10.0.0.2", []modules.GatewayPodPolicy{{RequireExposedPort: true}}))
 
-	require.NoError(t, c.UnregisterPod("10.0.0.2"))
-
-	isProvider, err := c.IsIngressProviderAddr("10.0.0.2")
+	require.NoError(t, c.RegisterGatewayPod("10.0.0.2", nil))
+	_, ok, err := c.GetGatewayPodPolicies("10.0.0.2")
 	require.NoError(t, err)
-	assert.False(t, isProvider, "an address that is no longer a pod must not stay an ingress provider")
+	assert.False(t, ok)
 }

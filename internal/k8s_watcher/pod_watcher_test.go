@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/dinoallo/sealos-networkmanager-agent/api/structs"
+	"github.com/dinoallo/sealos-networkmanager-agent/internal/conf"
 	zaplog "github.com/dinoallo/sealos-networkmanager-agent/pkg/log/zap"
 	"github.com/puzpuzpuz/xsync"
 	"github.com/stretchr/testify/assert"
@@ -177,14 +178,31 @@ func updatePodLabels(t *testing.T, k8sClient client.Client, key types.Namespaced
 	require.NoError(t, k8sClient.Update(context.Background(), &pod))
 }
 
-func TestPodWatcherTracksIngressProviderAddress(t *testing.T) {
+var higressGatewayRule = conf.GatewayPodRule{
+	Namespace: "ingress",
+	Labels:    map[string]string{"app": "higress-gateway"},
+}
+
+var sshgateRule = conf.GatewayPodRule{
+	Namespace:          "devbox-system",
+	Labels:             map[string]string{"app.kubernetes.io/name": "sshgate"},
+	RequireExposedPort: ruleNotRequiredExposedPort(),
+	SrcPorts:           []uint32{22},
+}
+
+func ruleNotRequiredExposedPort() *bool {
+	v := false
+	return &v
+}
+
+func TestPodWatcherTracksGatewayPodAddress(t *testing.T) {
 	scheme := k8sruntime.NewScheme()
 	require.NoError(t, corev1.AddToScheme(scheme))
-	pod := &corev1.Pod{
+	gatewayPod := &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "higress-gateway",
 			Namespace: "ingress",
-			Labels:    map[string]string{"app.kubernetes.io/name": "higress-gateway"},
+			Labels:    map[string]string{"app": "higress-gateway"},
 		},
 		Status: corev1.PodStatus{PodIP: "10.0.0.2", HostIP: "192.0.2.1"},
 	}
@@ -196,111 +214,160 @@ func TestPodWatcherTracksIngressProviderAddress(t *testing.T) {
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "higress-gateway",
 			Namespace: "default",
-			Labels:    map[string]string{"app.kubernetes.io/name": "higress-gateway"},
+			Labels:    map[string]string{"app": "higress-gateway"},
 		},
 		Status: corev1.PodStatus{PodIP: "10.0.0.5", HostIP: "192.0.2.1"},
 	}
 	k8sClient := fake.NewClientBuilder().WithScheme(scheme).
 		WithStatusSubresource(&corev1.Pod{}).
-		WithObjects(pod, plainPod, otherNamespacePod).Build()
+		WithObjects(gatewayPod, plainPod, otherNamespacePod).Build()
 	classifier := newRecordingClassifier()
 	watcher := &PodWatcher{
 		podAddrs: xsync.NewMapOf[string](),
 		PodWatcherParams: PodWatcherParams{
-			Client:                        k8sClient,
-			Classifier:                    classifier,
-			IngressProviderLabelSelectors: []string{"app.kubernetes.io/name=higress-gateway"},
-			IngressProviderNamespaces:     []string{"ingress"},
+			Client:      k8sClient,
+			Classifier:  classifier,
+			GatewayPods: conf.GatewayPodRules{higressGatewayRule},
 		},
 	}
 	ctx := context.Background()
-	req := ctrl.Request{NamespacedName: client.ObjectKeyFromObject(pod)}
+	req := ctrl.Request{NamespacedName: client.ObjectKeyFromObject(gatewayPod)}
 
 	_, err := watcher.Reconcile(ctx, req)
 	require.NoError(t, err)
 	require.True(t, classifier.hasPod("10.0.0.2"))
-	require.True(t, classifier.hasIngressAddr("10.0.0.2"))
+	require.True(t, classifier.hasGatewayPod("10.0.0.2"))
+	policies, ok, err := classifier.GetGatewayPodPolicies("10.0.0.2")
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Len(t, policies, 1)
+	require.True(t, policies[0].RequireExposedPort)
+	require.Empty(t, policies[0].SrcPorts)
 
-	// pods that do not match the selectors or the namespace are not providers
+	// pods that do not match the rules or the namespace are not gateway pods
 	_, err = watcher.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKeyFromObject(plainPod)})
 	require.NoError(t, err)
-	assert.False(t, classifier.hasIngressAddr("10.0.0.4"))
+	assert.False(t, classifier.hasGatewayPod("10.0.0.4"))
 	_, err = watcher.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKeyFromObject(otherNamespacePod)})
 	require.NoError(t, err)
-	assert.False(t, classifier.hasIngressAddr("10.0.0.5"))
+	assert.False(t, classifier.hasGatewayPod("10.0.0.5"))
 
-	// an address change must move the ingress provider address
+	// an address change must move the gateway pod address
 	updatePodIP(t, k8sClient, req.NamespacedName, "10.0.0.3")
 	_, err = watcher.Reconcile(ctx, req)
 	require.NoError(t, err)
-	assert.False(t, classifier.hasIngressAddr("10.0.0.2"))
-	assert.True(t, classifier.hasIngressAddr("10.0.0.3"))
+	assert.False(t, classifier.hasGatewayPod("10.0.0.2"))
+	assert.True(t, classifier.hasGatewayPod("10.0.0.3"))
 
-	// losing the selector labels must clear the ingress provider address
+	// losing the rule labels must clear the gateway pod address
 	updatePodLabels(t, k8sClient, req.NamespacedName, nil)
 	_, err = watcher.Reconcile(ctx, req)
 	require.NoError(t, err)
-	assert.False(t, classifier.hasIngressAddr("10.0.0.3"))
+	assert.False(t, classifier.hasGatewayPod("10.0.0.3"))
 	assert.True(t, classifier.hasPod("10.0.0.3"))
 
 	// deleting the pod must clear it as well
-	updatePodLabels(t, k8sClient, req.NamespacedName, map[string]string{"app.kubernetes.io/name": "higress-gateway"})
+	updatePodLabels(t, k8sClient, req.NamespacedName, map[string]string{"app": "higress-gateway"})
 	_, err = watcher.Reconcile(ctx, req)
 	require.NoError(t, err)
-	require.True(t, classifier.hasIngressAddr("10.0.0.3"))
-	require.NoError(t, k8sClient.Delete(ctx, pod))
+	require.True(t, classifier.hasGatewayPod("10.0.0.3"))
+	require.NoError(t, k8sClient.Delete(ctx, gatewayPod))
 	_, err = watcher.Reconcile(ctx, req)
 	require.NoError(t, err)
-	assert.False(t, classifier.hasIngressAddr("10.0.0.3"))
+	assert.False(t, classifier.hasGatewayPod("10.0.0.3"))
 }
 
-func TestPodWatcherRequiresEveryIngressProviderSelector(t *testing.T) {
-	w := &PodWatcher{}
-	w.IngressProviderLabelSelectors = []string{
-		"app.kubernetes.io/name=higress-gateway",
-		"app=higress-gateway",
-	}
-	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{
-		Name: "gateway", Namespace: "default",
-		Labels: map[string]string{"app.kubernetes.io/name": "higress-gateway"},
-	}}
-	assert.False(t, w.isIngressProviderPod(pod))
-	pod.Labels["app"] = "higress-gateway"
-	assert.True(t, w.isIngressProviderPod(pod))
-
-	w.IngressProviderLabelSelectors = nil
-	assert.False(t, w.isIngressProviderPod(pod), "no selectors means no ingress providers")
-}
-
-func TestPodWatcherRejectsMalformedIngressProviderSelector(t *testing.T) {
-	logger, err := zaplog.NewZap(false)
-	require.NoError(t, err)
-	w, err := NewPodWatcher(PodWatcherParams{
-		ParentLogger: logger,
-		IngressProviderLabelSelectors: []string{
-			"app.kubernetes.io/name=higress-gateway",
-			"app=kubernetes.io/name",
+func TestPodWatcherHostNetworkPodIsNotGatewayPod(t *testing.T) {
+	// Host-network gateways use the node IP and the host traffic path; they
+	// must not register pod addresses as gateway pods.
+	scheme := k8sruntime.NewScheme()
+	require.NoError(t, corev1.AddToScheme(scheme))
+	pod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "higress-gateway",
+			Namespace: "ingress",
+			Labels:    map[string]string{"app": "higress-gateway"},
 		},
-	})
+		Spec:   corev1.PodSpec{HostNetwork: true},
+		Status: corev1.PodStatus{PodIP: "192.0.2.1", HostIP: "192.0.2.1"},
+	}
+	k8sClient := fake.NewClientBuilder().WithScheme(scheme).
+		WithStatusSubresource(&corev1.Pod{}).WithObjects(pod).Build()
+	classifier := newRecordingClassifier()
+	watcher := &PodWatcher{
+		podAddrs: xsync.NewMapOf[string](),
+		PodWatcherParams: PodWatcherParams{
+			Client:      k8sClient,
+			Classifier:  classifier,
+			GatewayPods: conf.GatewayPodRules{higressGatewayRule},
+		},
+	}
+
+	_, err := watcher.Reconcile(context.Background(), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(pod)})
 	require.NoError(t, err)
-	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{
-		Name: "gateway", Namespace: "default",
-		Labels: map[string]string{"app.kubernetes.io/name": "higress-gateway"},
-	}}
-	assert.False(t, w.isIngressProviderPod(pod))
+	assert.False(t, classifier.hasGatewayPod("192.0.2.1"))
 }
 
-func TestPodWatcherUpdateEventFilterTracksIngressProviderChanges(t *testing.T) {
+func TestPodWatcherMultipleRulesProduceMultiplePolicies(t *testing.T) {
+	scheme := k8sruntime.NewScheme()
+	require.NoError(t, corev1.AddToScheme(scheme))
+	// A pod matching two rules at once (e.g. two sshgate variants in one ns).
+	pod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "sshgate",
+			Namespace: "devbox-system",
+			Labels: map[string]string{
+				"app.kubernetes.io/name": "sshgate",
+				"custom":                 "gw",
+			},
+		},
+		Status: corev1.PodStatus{PodIP: "10.0.0.6", HostIP: "192.0.2.1"},
+	}
+	k8sClient := fake.NewClientBuilder().WithScheme(scheme).
+		WithStatusSubresource(&corev1.Pod{}).WithObjects(pod).Build()
+	classifier := newRecordingClassifier()
+	watcher := &PodWatcher{
+		podAddrs: xsync.NewMapOf[string](),
+		PodWatcherParams: PodWatcherParams{
+			Client:     k8sClient,
+			Classifier: classifier,
+			GatewayPods: conf.GatewayPodRules{
+				sshgateRule,
+				{Labels: map[string]string{"custom": "gw"}},
+			},
+		},
+	}
+
+	_, err := watcher.Reconcile(context.Background(), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(pod)})
+	require.NoError(t, err)
+	require.True(t, classifier.hasGatewayPod("10.0.0.6"))
+	policies, ok, err := classifier.GetGatewayPodPolicies("10.0.0.6")
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Len(t, policies, 2)
+}
+
+func TestPodWatcherRejectsEmptyLabelRules(t *testing.T) {
+	w := &PodWatcher{}
+	w.GatewayPods = conf.GatewayPodRules{{Namespace: "higress-system"}}
+	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{
+		Name: "gateway", Namespace: "higress-system",
+		Labels: map[string]string{"app": "higress-gateway"},
+	}}
+	assert.Empty(t, w.matchGatewayPodPolicies(pod), "rules without labels never match")
+}
+
+func TestPodWatcherUpdateEventFilterTracksGatewayPodChanges(t *testing.T) {
 	w := &PodWatcher{
 		PodWatcherParams: PodWatcherParams{
-			IngressProviderLabelSelectors: []string{"app.kubernetes.io/name=higress-gateway"},
+			GatewayPods: conf.GatewayPodRules{higressGatewayRule},
 		},
 	}
 	plainPod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{
-		Name: "gateway", Namespace: "default",
+		Name: "gateway", Namespace: "ingress",
 	}, Status: corev1.PodStatus{PodIP: "10.0.0.2"}}
 	providerPod := plainPod.DeepCopy()
-	providerPod.Labels = map[string]string{"app.kubernetes.io/name": "higress-gateway"}
+	providerPod.Labels = map[string]string{"app": "higress-gateway"}
 	otherIPPod := plainPod.DeepCopy()
 	otherIPPod.Status.PodIP = "10.0.0.3"
 
@@ -309,4 +376,47 @@ func TestPodWatcherUpdateEventFilterTracksIngressProviderChanges(t *testing.T) {
 	assert.True(t, w.updateEventFilter(event.UpdateEvent{ObjectOld: providerPod, ObjectNew: plainPod}))
 	assert.True(t, w.updateEventFilter(event.UpdateEvent{ObjectOld: plainPod, ObjectNew: otherIPPod}))
 	assert.False(t, w.updateEventFilter(event.UpdateEvent{ObjectOld: providerPod, ObjectNew: nil}))
+}
+
+func TestPodWatcherUpdateEventFilterTracksHostNetworkChange(t *testing.T) {
+	w := &PodWatcher{
+		PodWatcherParams: PodWatcherParams{
+			GatewayPods: conf.GatewayPodRules{higressGatewayRule},
+		},
+	}
+	podNetPod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{
+		Name: "gateway", Namespace: "ingress",
+		Labels: map[string]string{"app": "higress-gateway"},
+	}, Status: corev1.PodStatus{PodIP: "10.0.0.2"}}
+	hostNetPod := podNetPod.DeepCopy()
+	hostNetPod.Spec.HostNetwork = true
+
+	assert.True(t, w.updateEventFilter(event.UpdateEvent{ObjectOld: podNetPod, ObjectNew: hostNetPod}))
+	assert.True(t, w.updateEventFilter(event.UpdateEvent{ObjectOld: hostNetPod, ObjectNew: podNetPod}))
+	assert.False(t, w.updateEventFilter(event.UpdateEvent{ObjectOld: podNetPod, ObjectNew: podNetPod}))
+}
+
+func TestRuleMatchesPod(t *testing.T) {
+	labels := map[string]string{"app": "higress-gateway", "tier": "edge"}
+
+	assert.True(t, ruleMatchesPod(conf.GatewayPodRule{Labels: map[string]string{"app": "higress-gateway"}}, "ingress", labels))
+	assert.True(t, ruleMatchesPod(conf.GatewayPodRule{Namespace: "ingress", Labels: map[string]string{"app": "higress-gateway", "tier": "edge"}}, "ingress", labels))
+	assert.False(t, ruleMatchesPod(conf.GatewayPodRule{Namespace: "other", Labels: map[string]string{"app": "higress-gateway"}}, "ingress", labels))
+	assert.False(t, ruleMatchesPod(conf.GatewayPodRule{Labels: map[string]string{"app": "higress-gateway", "missing": "x"}}, "ingress", labels))
+	assert.False(t, ruleMatchesPod(conf.GatewayPodRule{Labels: map[string]string{"app": "other"}}, "ingress", labels))
+}
+
+func TestGatewayPodLabelKeys(t *testing.T) {
+	rules := conf.GatewayPodRules{
+		{Namespace: "a", Labels: map[string]string{"app": "higress-gateway", "b.b": "x"}},
+		{Namespace: "b", Labels: map[string]string{"app.kubernetes.io/name": "sshgate", "a.a": "y"}},
+	}
+	assert.Equal(t, []string{"a.a", "app", "app.kubernetes.io/name", "b.b"}, gatewayPodLabelKeys(rules))
+	assert.Empty(t, gatewayPodLabelKeys(nil))
+}
+
+func newZapLoggerForTest(t *testing.T) {
+	t.Helper()
+	_, err := zaplog.NewZap(false)
+	require.NoError(t, err)
 }
