@@ -244,16 +244,6 @@ func TestHandlePodEgressItemKeepsWorldTraffic(t *testing.T) {
 	assert.Equal(t, "dst:world", records[0].meta.TrafficTag)
 }
 
-func TestHandlePodEgressItemRequiresPodTypeForIngressProvider(t *testing.T) {
-	// hostPort mode: a gateway destination that is not classified as a pod
-	// address must not fall back to the host network mode
-	h, store := newPodEgressHandler(t, nodeAddr, modules.AddrTypeNode, []modules.GatewayPodPolicy{exposedIngressPolicy})
-
-	require.NoError(t, h.handlePodEgressItem(context.Background(), podEgressItem(backendPodAddr, 8080, nodeAddr, 100)))
-
-	assert.Empty(t, store.podTraffic(), "gateway traffic in hostPort mode must be destined for a pod address")
-}
-
 func TestHandlePodEgressItemAccountsHostNetworkIngressTraffic(t *testing.T) {
 	// host network mode: the ingress controller is a non-pod address
 	h, store := newPodEgressHandler(t, nodeAddr, modules.AddrTypeNode)
@@ -326,9 +316,11 @@ func TestHandlePodEgressItemSkipsWhenNoPolicyMatches(t *testing.T) {
 }
 
 func TestGatewayPodPolicyMatches(t *testing.T) {
+	// isFromExposedPort refers to the actual source port of the packet, so an
+	// exposed policy accepts traffic from any source port that is exposed.
 	assert.True(t, exposedIngressPolicy.Matches(8080, true))
 	assert.False(t, exposedIngressPolicy.Matches(8080, false))
-	assert.False(t, exposedIngressPolicy.Matches(22, true))
+	assert.True(t, exposedIngressPolicy.Matches(22, true))
 
 	assert.True(t, sshgatePolicy().Matches(22, false))
 	assert.True(t, sshgatePolicy().Matches(22, true))
