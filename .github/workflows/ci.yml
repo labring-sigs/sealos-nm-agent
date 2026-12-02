@@ -24,7 +24,7 @@ jobs:
       - name: Set up clang
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang llvm
+          sudo apt-get install -y clang-18 llvm-18
 
       - name: Verify Go formatting
         run: |
@@ -41,9 +41,12 @@ jobs:
           version: v1.64.8
 
       - name: Verify generated code is up to date
+        # Pin the clang major version to the one the committed eBPF objects
+        # were built with; newer clang regenerates them with different bytes
+        # and would fail the byte comparison below.
         run: |
           touch make.env
-          make generate
+          make generate CLANG=clang-18
           git diff --exit-code
 
       - name: Build
