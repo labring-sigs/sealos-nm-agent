@@ -16,6 +16,12 @@ type Classifier interface {
 	UnregisterHostAddr(hostAddr string) error
 	RegisterCiliumHostAddr(ciliumHostAddr string) error
 	UnregisterCiliumHostAddr(ciliumHostAddr string) error
+	// RegisterIngressProviderAddr marks a pod address as belonging to an
+	// ingress provider (e.g. the higress gateway) so that traffic destined for
+	// it is accounted as ingress traffic instead of pod-to-pod traffic.
+	RegisterIngressProviderAddr(addr string) error
+	UnregisterIngressProviderAddr(addr string) error
+	IsIngressProviderAddr(addr string) (bool, error)
 	GetPodMeta(addr string) (structs.PodMeta, bool)
 	IsPodAddr(addr string) (bool, error)
 	IsHostAddr(addr string) (bool, error)

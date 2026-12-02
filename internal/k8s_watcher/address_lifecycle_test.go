@@ -26,15 +26,17 @@ import (
 type recordingClassifier struct {
 	modules.Classifier
 
-	mu          sync.Mutex
-	pods        map[string]structs.PodMeta
-	ciliumAddrs map[string]struct{}
+	mu           sync.Mutex
+	pods         map[string]structs.PodMeta
+	ciliumAddrs  map[string]struct{}
+	ingressAddrs map[string]struct{}
 }
 
 func newRecordingClassifier() *recordingClassifier {
 	return &recordingClassifier{
-		pods:        make(map[string]structs.PodMeta),
-		ciliumAddrs: make(map[string]struct{}),
+		pods:         make(map[string]structs.PodMeta),
+		ciliumAddrs:  make(map[string]struct{}),
+		ingressAddrs: make(map[string]struct{}),
 	}
 }
 
@@ -49,7 +51,31 @@ func (c *recordingClassifier) UnregisterPod(addr string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	delete(c.pods, addr)
+	// mirrors RawTrafficClassifier: an address that is no longer a pod must not
+	// stay marked as an ingress provider
+	delete(c.ingressAddrs, addr)
 	return nil
+}
+
+func (c *recordingClassifier) RegisterIngressProviderAddr(addr string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.ingressAddrs[addr] = struct{}{}
+	return nil
+}
+
+func (c *recordingClassifier) UnregisterIngressProviderAddr(addr string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.ingressAddrs, addr)
+	return nil
+}
+
+func (c *recordingClassifier) IsIngressProviderAddr(addr string) (bool, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	_, exists := c.ingressAddrs[addr]
+	return exists, nil
 }
 
 func (c *recordingClassifier) RegisterCiliumHostAddr(addr string) error {
@@ -77,6 +103,13 @@ func (c *recordingClassifier) hasCiliumAddr(addr string) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	_, exists := c.ciliumAddrs[addr]
+	return exists
+}
+
+func (c *recordingClassifier) hasIngressAddr(addr string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	_, exists := c.ingressAddrs[addr]
 	return exists
 }
 

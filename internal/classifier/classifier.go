@@ -43,14 +43,15 @@ type RawTrafficClassifierParams struct {
 }
 
 type RawTrafficClassifier struct {
-	podMetaTable      *xsync.MapOf[string, structs.PodMeta]
-	specialPortTables *xsync.MapOf[string, *specialPortTable]
-	hostAddrs         *xsync.MapOf[string, struct{}]
-	ciliumHostAddrs   *xsync.MapOf[string, struct{}]
-	skippedCIDRs      []netip.Prefix
-	privateCIDRs      []netip.Prefix
-	podCIDRs          []netip.Prefix
-	nodeCIDRs         []netip.Prefix
+	podMetaTable         *xsync.MapOf[string, structs.PodMeta]
+	specialPortTables    *xsync.MapOf[string, *specialPortTable]
+	hostAddrs            *xsync.MapOf[string, struct{}]
+	ciliumHostAddrs      *xsync.MapOf[string, struct{}]
+	ingressProviderAddrs *xsync.MapOf[string, struct{}]
+	skippedCIDRs         []netip.Prefix
+	privateCIDRs         []netip.Prefix
+	podCIDRs             []netip.Prefix
+	nodeCIDRs            []netip.Prefix
 	RawTrafficClassifierParams
 }
 
@@ -106,6 +107,7 @@ func NewRawTrafficClassifer(params RawTrafficClassifierParams) (*RawTrafficClass
 		specialPortTables:          xsync.NewMapOf[*specialPortTable](),
 		hostAddrs:                  xsync.NewMapOf[struct{}](),
 		ciliumHostAddrs:            xsync.NewMapOf[struct{}](),
+		ingressProviderAddrs:       xsync.NewMapOf[struct{}](),
 		RawTrafficClassifierParams: params,
 		skippedCIDRs:               skippedCIDRs,
 		podCIDRs:                   podCIDRs,
@@ -123,6 +125,7 @@ func (c *RawTrafficClassifier) RegisterPod(addr string, podMeta structs.PodMeta)
 func (c *RawTrafficClassifier) UnregisterPod(addr string) error {
 	c.podMetaTable.LoadAndDelete(addr)
 	c.specialPortTables.Delete(addr)
+	c.ingressProviderAddrs.Delete(addr)
 	return nil
 }
 
@@ -182,6 +185,16 @@ func (c *RawTrafficClassifier) RegisterCiliumHostAddr(ciliumHostAddr string) err
 
 func (c *RawTrafficClassifier) UnregisterCiliumHostAddr(ciliumHostAddr string) error {
 	c.ciliumHostAddrs.Delete(ciliumHostAddr)
+	return nil
+}
+
+func (c *RawTrafficClassifier) RegisterIngressProviderAddr(addr string) error {
+	c.ingressProviderAddrs.LoadOrStore(addr, struct{}{})
+	return nil
+}
+
+func (c *RawTrafficClassifier) UnregisterIngressProviderAddr(addr string) error {
+	c.ingressProviderAddrs.Delete(addr)
 	return nil
 }
 
@@ -285,6 +298,11 @@ func (c *RawTrafficClassifier) IsHostAddr(addr string) (bool, error) {
 }
 func (c *RawTrafficClassifier) IsCiliumHostAddr(addr string) (bool, error) {
 	_, loaded := c.ciliumHostAddrs.Load(addr)
+	return loaded, nil
+}
+
+func (c *RawTrafficClassifier) IsIngressProviderAddr(addr string) (bool, error) {
+	_, loaded := c.ingressProviderAddrs.Load(addr)
 	return loaded, nil
 }
 

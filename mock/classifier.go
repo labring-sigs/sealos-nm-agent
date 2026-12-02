@@ -8,13 +8,14 @@ import (
 )
 
 type DummyClassifierConfig struct {
-	PodAddr         string
-	HostAddr        string
-	WorldAddr       string
-	NodeAddr        string
-	SkippedAddr     string
-	CiliumHostAddrs []string
-	PodPort         uint32 // only useful if PodAddr is set
+	PodAddr             string
+	HostAddr            string
+	WorldAddr           string
+	NodeAddr            string
+	SkippedAddr         string
+	CiliumHostAddrs     []string
+	IngressProviderAddr string
+	PodPort             uint32 // only useful if PodAddr is set
 }
 
 type DummyClassifier struct {
@@ -123,12 +124,35 @@ func (c *DummyClassifier) UnregisterCiliumHostAddr(hostAddr string) error {
 	return nil
 }
 
+func (c *DummyClassifier) RegisterIngressProviderAddr(addr string) error {
+	if addr != c.IngressProviderAddr {
+		return nil
+	}
+	log.Printf("register ingress provider addr %v", addr)
+	return nil
+}
+
+func (c *DummyClassifier) UnregisterIngressProviderAddr(addr string) error {
+	if addr != c.IngressProviderAddr {
+		return nil
+	}
+	log.Printf("unregister ingress provider addr %v", addr)
+	return nil
+}
+
 func (c *DummyClassifier) GetPodMeta(addr string) (structs.PodMeta, bool) {
 	return structs.PodMeta{}, false
 }
 
 func (c *DummyClassifier) IsPodAddr(addr string) (bool, error) {
 	if addr == c.PodAddr {
+		return true, nil
+	}
+	return false, nil
+}
+
+func (c *DummyClassifier) IsIngressProviderAddr(addr string) (bool, error) {
+	if addr != "" && addr == c.IngressProviderAddr {
 		return true, nil
 	}
 	return false, nil

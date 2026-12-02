@@ -3,6 +3,7 @@ package k8s_watcher
 import (
 	ciliumv2 "github.com/cilium/cilium/pkg/k8s/apis/cilium.io/v2"
 	addressing "github.com/cilium/cilium/pkg/node/addressing"
+	"github.com/dinoallo/sealos-networkmanager-agent/internal/conf"
 	podlib "github.com/dinoallo/sealos-networkmanager-agent/pkg/pod"
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
@@ -195,4 +196,67 @@ func TestTransformIngressAndCiliumNodeKeepWatcherFields(t *testing.T) {
 
 func pointer[T any](value T) *T {
 	return &value
+}
+
+func TestIngressProviderLabelKeys(t *testing.T) {
+	assert.Equal(t,
+		[]string{"gateway.example.com/name", "app"},
+		ingressProviderLabelKeys([]string{"gateway.example.com/name=gw", "app=higress-gateway"}),
+	)
+	assert.Empty(t, ingressProviderLabelKeys([]string{"", "not a selector"}))
+}
+
+func podTransformFromCacheOptions(t *testing.T, classifierCfg conf.ClassifierConfig) func(any) (any, error) {
+	t.Helper()
+	opts := CacheOptions(classifierCfg)
+	for obj, byObject := range opts.ByObject {
+		if _, ok := obj.(*corev1.Pod); ok {
+			require.NotNil(t, byObject.Transform)
+			return byObject.Transform
+		}
+	}
+	t.Fatal("no pod cache transform configured")
+	return nil
+}
+
+func TestCacheOptionsKeepsIngressProviderLabelKeys(t *testing.T) {
+	transform := podTransformFromCacheOptions(t, conf.ClassifierConfig{
+		IngressProviderLabelSelectors: []string{"gateway.example.com/name=gw", "app=higress-gateway"},
+	})
+	pod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "gateway", Namespace: "default",
+			Labels: map[string]string{
+				"gateway.example.com/name": "gw",
+				"app":                      "higress-gateway",
+				"unused":                   "value",
+			},
+		},
+		Status: corev1.PodStatus{PodIP: "10.0.0.2"},
+	}
+
+	transformed, err := transform(pod)
+	require.NoError(t, err)
+	slim, ok := transformed.(*corev1.Pod)
+	require.True(t, ok)
+	assert.Equal(t, "gw", slim.Labels["gateway.example.com/name"])
+	assert.Equal(t, "higress-gateway", slim.Labels["app"])
+	assert.NotContains(t, slim.Labels, "unused")
+}
+
+func TestCacheOptionsDefaultKeepsHigressGatewayLabel(t *testing.T) {
+	transform := podTransformFromCacheOptions(t, conf.NewClassifierConfig())
+	pod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "higress-gateway",
+			Namespace: "ingress",
+			Labels:    map[string]string{"app.kubernetes.io/name": "higress-gateway"},
+		},
+	}
+
+	transformed, err := transform(pod)
+	require.NoError(t, err)
+	slim, ok := transformed.(*corev1.Pod)
+	require.True(t, ok)
+	assert.Equal(t, "higress-gateway", slim.Labels["app.kubernetes.io/name"])
 }

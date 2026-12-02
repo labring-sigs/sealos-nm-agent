@@ -45,6 +45,13 @@ type ClassifierConfig struct { // envPrefix: CLS_
 	NodeCIDRList    []string `env:"NODE_CIDR_LIST"`
 	SkippedCIDRList []string `env:"SKIPPED_CIDR_LIST"`
 	PodCIDRList     []string `env:"POD_CIDR_LIST"`
+	// IngressProviderLabelSelectors selects pods that provide ingress (e.g. the
+	// higress gateway). A pod must match all selectors; each entry is a
+	// Kubernetes label selector such as `app.kubernetes.io/name=higress-gateway`.
+	IngressProviderLabelSelectors []string `env:"INGRESS_POD_LABEL_SELECTORS"`
+	// IngressProviderNamespaces optionally restricts ingress provider pods to
+	// the given namespaces. When empty, any namespace is allowed.
+	IngressProviderNamespaces []string `env:"INGRESS_POD_NAMESPACES"`
 }
 
 func NewClassifierConfig() ClassifierConfig {
@@ -54,6 +61,9 @@ func NewClassifierConfig() ClassifierConfig {
 		NodeCIDRList:    make([]string, 0),
 		SkippedCIDRList: make([]string, 0),
 		PodCIDRList:     make([]string, 0),
+		// higress gateway pods carry this label regardless of the release namespace
+		IngressProviderLabelSelectors: []string{"app.kubernetes.io/name=higress-gateway"},
+		IngressProviderNamespaces:     make([]string, 0),
 	}
 }
 
@@ -167,20 +177,22 @@ func NewNetnsWatcherConfig() NetnsWatcherConfig {
 }
 
 type MockConfig struct { // envPrefix: MOCK_
-	TrackedPodIP       string `env:"TRACKED_POD_IP"`
-	TrackedHostIP      string `env:"TRACKED_HOST_IP"`
-	TrackedWorldIP     string `env:"TRACKED_WORLD_IP"`
-	TrackedSkippedIP   string `env:"TRACKED_SKIPPED_IP"`
-	TrackedExposedPort uint32 `env:"TRACKED_EXPOSED_PORT"`
+	TrackedPodIP             string `env:"TRACKED_POD_IP"`
+	TrackedHostIP            string `env:"TRACKED_HOST_IP"`
+	TrackedWorldIP           string `env:"TRACKED_WORLD_IP"`
+	TrackedSkippedIP         string `env:"TRACKED_SKIPPED_IP"`
+	TrackedIngressProviderIP string `env:"TRACKED_INGRESS_PROVIDER_IP"`
+	TrackedExposedPort       uint32 `env:"TRACKED_EXPOSED_PORT"`
 }
 
 func NewMockConfig() MockConfig {
 	return MockConfig{
-		TrackedPodIP:       "",
-		TrackedHostIP:      "",
-		TrackedWorldIP:     "",
-		TrackedSkippedIP:   "",
-		TrackedExposedPort: 0,
+		TrackedPodIP:             "",
+		TrackedHostIP:            "",
+		TrackedWorldIP:           "",
+		TrackedSkippedIP:         "",
+		TrackedIngressProviderIP: "",
+		TrackedExposedPort:       0,
 	}
 }
 

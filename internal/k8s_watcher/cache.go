@@ -1,12 +1,16 @@
 package k8s_watcher
 
 import (
+	"log"
+
 	ciliumv2 "github.com/cilium/cilium/pkg/k8s/apis/cilium.io/v2"
+	"github.com/dinoallo/sealos-networkmanager-agent/internal/conf"
 	podlib "github.com/dinoallo/sealos-networkmanager-agent/pkg/pod"
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
 	networkingv1 "k8s.io/api/networking/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	k8slabels "k8s.io/apimachinery/pkg/labels"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
@@ -25,12 +29,12 @@ var cachedPodLabelKeys = []string{
 	podlib.DEVBOX_TYPE_LABEL_KEY,
 }
 
-func CacheOptions() cache.Options {
+func CacheOptions(classifierCfg conf.ClassifierConfig) cache.Options {
 	return cache.Options{
 		DefaultTransform: stripManagedFields,
 		ByObject: map[client.Object]cache.ByObject{
 			&corev1.Pod{}: {
-				Transform: transformPod,
+				Transform: newPodTransform(ingressProviderLabelKeys(classifierCfg.IngressProviderLabelSelectors)...),
 			},
 			&corev1.Service{}: {
 				Transform: transformService,
@@ -55,37 +59,71 @@ func stripManagedFields(obj any) (any, error) {
 	return obj, nil
 }
 
+// transformPod keeps only the labels used by the pod type classifier.
 func transformPod(obj any) (any, error) {
-	pod, ok := obj.(*corev1.Pod)
-	if !ok {
-		return obj, nil
-	}
+	return newPodTransform()(obj)
+}
 
-	ports := make([]corev1.ContainerPort, 0)
-	for _, container := range pod.Spec.Containers {
-		for _, port := range container.Ports {
-			ports = append(ports, corev1.ContainerPort{
-				Name:          port.Name,
-				ContainerPort: port.ContainerPort,
-			})
+// newPodTransform builds the pod cache transform. Besides the keys used by the
+// pod type classifier, it keeps the label keys referenced by the configured
+// ingress provider selectors so the pod watcher can match them.
+func newPodTransform(extraLabelKeys ...string) func(any) (any, error) {
+	labelKeys := make([]string, 0, len(cachedPodLabelKeys)+len(extraLabelKeys))
+	labelKeys = append(labelKeys, cachedPodLabelKeys...)
+	labelKeys = append(labelKeys, extraLabelKeys...)
+	return func(obj any) (any, error) {
+		pod, ok := obj.(*corev1.Pod)
+		if !ok {
+			return obj, nil
+		}
+
+		ports := make([]corev1.ContainerPort, 0)
+		for _, container := range pod.Spec.Containers {
+			for _, port := range container.Ports {
+				ports = append(ports, corev1.ContainerPort{
+					Name:          port.Name,
+					ContainerPort: port.ContainerPort,
+				})
+			}
+		}
+		var containers []corev1.Container
+		if len(ports) > 0 {
+			containers = []corev1.Container{{Ports: ports}}
+		}
+
+		return &corev1.Pod{
+			TypeMeta:   pod.TypeMeta,
+			ObjectMeta: slimObjectMeta(pod.ObjectMeta, labelKeys...),
+			Spec: corev1.PodSpec{
+				Containers: containers,
+			},
+			Status: corev1.PodStatus{
+				PodIP:  pod.Status.PodIP,
+				HostIP: pod.Status.HostIP,
+			},
+		}, nil
+	}
+}
+
+// ingressProviderLabelKeys returns the label keys referenced by the configured
+// ingress provider selectors; these must survive the pod cache transform.
+func ingressProviderLabelKeys(selectors []string) []string {
+	keys := make([]string, 0, len(selectors))
+	for _, selectorStr := range selectors {
+		if selectorStr == "" {
+			continue
+		}
+		selector, err := k8slabels.Parse(selectorStr)
+		if err != nil {
+			log.Printf("invalid ingress provider label selector %q: %v", selectorStr, err)
+			continue
+		}
+		requirements, _ := selector.Requirements()
+		for _, requirement := range requirements {
+			keys = append(keys, requirement.Key())
 		}
 	}
-	var containers []corev1.Container
-	if len(ports) > 0 {
-		containers = []corev1.Container{{Ports: ports}}
-	}
-
-	return &corev1.Pod{
-		TypeMeta:   pod.TypeMeta,
-		ObjectMeta: slimObjectMeta(pod.ObjectMeta, cachedPodLabelKeys...),
-		Spec: corev1.PodSpec{
-			Containers: containers,
-		},
-		Status: corev1.PodStatus{
-			PodIP:  pod.Status.PodIP,
-			HostIP: pod.Status.HostIP,
-		},
-	}, nil
+	return keys
 }
 
 func transformService(obj any) (any, error) {
