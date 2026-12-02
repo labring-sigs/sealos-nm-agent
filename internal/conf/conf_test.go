@@ -1,6 +1,7 @@
 package conf
 
 import (
+	"os"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -74,12 +75,50 @@ func TestGatewayPodRulesParseJSON(t *testing.T) {
 }
 
 func TestGatewayPodRulesExplicitEmptyClearsDefaults(t *testing.T) {
-	// An unset or empty variable keeps the built-in defaults; only an explicit
-	// "[]" disables gateway accounting entirely.
+	// Only an explicit "[]" disables gateway accounting entirely.
 	t.Setenv("CLS_GATEWAY_PODS", "[]")
 	cfg, err := InitGlobalConfig()
 	require.NoError(t, err)
 	assert.Empty(t, cfg.GatewayPods)
+}
+
+func TestGatewayPodRulesUnsetOrBlankKeepDefaults(t *testing.T) {
+	// Unset and blank values (including whitespace-only, e.g. an empty YAML
+	// block scalar in a ConfigMap) mean "not configured" and must keep the
+	// built-in default rules.
+	for _, raw := range []string{"", "   ", "\n\t"} {
+		t.Run("raw="+raw, func(t *testing.T) {
+			if raw == "" {
+				require.NoError(t, os.Unsetenv("CLS_GATEWAY_PODS"))
+			} else {
+				t.Setenv("CLS_GATEWAY_PODS", raw)
+			}
+			cfg, err := InitGlobalConfig()
+			require.NoError(t, err)
+			assert.Len(t, cfg.GatewayPods, len(NewClassifierConfig().GatewayPods))
+		})
+	}
+}
+
+func TestGatewayPodRulesParseComments(t *testing.T) {
+	// Mirrors the ConfigMap example: the env value is the block scalar's
+	// content, so it may carry comments and indented list items.
+	t.Setenv("CLS_GATEWAY_PODS", `# comment line
+- namespace: higress-system # trailing comment
+  labels:
+    app: higress-gateway
+`)
+	cfg, err := InitGlobalConfig()
+	require.NoError(t, err)
+	require.Len(t, cfg.GatewayPods, 1)
+	assert.Equal(t, map[string]string{"app": "higress-gateway"}, cfg.GatewayPods[0].Labels)
+}
+
+func TestGatewayPodRulesPortBoundary(t *testing.T) {
+	t.Setenv("CLS_GATEWAY_PODS", `[{"labels":{"app":"x"},"srcPorts":[1,65535]}]`)
+	cfg, err := InitGlobalConfig()
+	require.NoError(t, err)
+	assert.Equal(t, []uint32{1, 65535}, cfg.GatewayPods[0].SrcPorts)
 }
 
 func TestGatewayPodRulesValidationErrors(t *testing.T) {

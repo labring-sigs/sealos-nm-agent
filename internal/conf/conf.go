@@ -57,7 +57,8 @@ type GatewayPodRules []GatewayPodRule
 func (r *GatewayPodRules) UnmarshalText(text []byte) error {
 	trimmed := bytes.TrimSpace(text)
 	if len(trimmed) == 0 {
-		*r = GatewayPodRules{}
+		// An empty or whitespace-only value means "not configured": keep the
+		// field's built-in defaults. An explicit "[]" disables accounting.
 		return nil
 	}
 	var rules []GatewayPodRule
