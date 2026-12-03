@@ -1,10 +1,85 @@
 package conf
 
 import (
+	"bytes"
+	"fmt"
 	"time"
 
 	"github.com/caarlos0/env/v11"
+	"sigs.k8s.io/yaml"
 )
+
+// GatewayPodRule matches pod-network gateway pods (e.g. Higress gateway or
+// DevBox sshgate) and configures how outbound pod traffic sent to them is
+// accounted. Rules in a GatewayPodRules list are OR-ed; Namespace and Labels
+// within a single rule are AND-ed.
+type GatewayPodRule struct {
+	// Namespace restricts matching to pods in this namespace. Empty allows any namespace.
+	Namespace string `json:"namespace,omitempty"`
+	// Labels requires the pod to carry every key=value pair. Must be non-empty.
+	Labels map[string]string `json:"labels"`
+	// RequireExposedPort gates accounting on the source port being exposed by a
+	// Kubernetes Ingress. Defaults to true when omitted.
+	RequireExposedPort *bool `json:"requireExposedPort,omitempty"`
+	// SrcPorts optionally restricts accounting to responses originating from
+	// these source ports (e.g. [22] for DevBox sshgate). Empty allows any port.
+	SrcPorts []uint32 `json:"srcPorts,omitempty"`
+}
+
+func (r GatewayPodRule) ShouldRequireExposedPort() bool {
+	if r.RequireExposedPort == nil {
+		return true
+	}
+	return *r.RequireExposedPort
+}
+
+func (r GatewayPodRule) Validate() error {
+	if len(r.Labels) == 0 {
+		return fmt.Errorf("gateway pod rule must specify at least one label")
+	}
+	for k := range r.Labels {
+		if k == "" {
+			return fmt.Errorf("gateway pod rule label key must not be empty")
+		}
+	}
+	for _, port := range r.SrcPorts {
+		if port == 0 || port > 65535 {
+			return fmt.Errorf("gateway pod rule srcPort %d out of range [1, 65535]", port)
+		}
+	}
+	return nil
+}
+
+// GatewayPodRules parses a YAML or JSON array of GatewayPodRule from a single
+// environment variable.
+type GatewayPodRules []GatewayPodRule
+
+func (r *GatewayPodRules) UnmarshalText(text []byte) error {
+	trimmed := bytes.TrimSpace(text)
+	if len(trimmed) == 0 {
+		// An empty or whitespace-only value means "not configured": keep the
+		// field's built-in defaults. An explicit "[]" disables accounting.
+		return nil
+	}
+	var rules []GatewayPodRule
+	if err := yaml.UnmarshalStrict(trimmed, &rules); err != nil {
+		return fmt.Errorf("parse gateway pod rules: %w", err)
+	}
+	for i, rule := range rules {
+		if err := rule.Validate(); err != nil {
+			return fmt.Errorf("gateway pod rule[%d]: %w", i, err)
+		}
+	}
+	if rules == nil {
+		rules = []GatewayPodRule{}
+	}
+	*r = rules
+	return nil
+}
+
+func boolPtr(v bool) *bool {
+	return &v
+}
 
 type DBConfig struct { // envPrefix: DB_
 	Enabled bool   `env:"ENABLED"`
@@ -45,6 +120,9 @@ type ClassifierConfig struct { // envPrefix: CLS_
 	NodeCIDRList    []string `env:"NODE_CIDR_LIST"`
 	SkippedCIDRList []string `env:"SKIPPED_CIDR_LIST"`
 	PodCIDRList     []string `env:"POD_CIDR_LIST"`
+	// GatewayPods lists pod-network gateway rules (YAML or JSON array) whose
+	// matched pod IPs are accounted as outbound gateway destinations.
+	GatewayPods GatewayPodRules `env:"GATEWAY_PODS"`
 }
 
 func NewClassifierConfig() ClassifierConfig {
@@ -54,6 +132,22 @@ func NewClassifierConfig() ClassifierConfig {
 		NodeCIDRList:    make([]string, 0),
 		SkippedCIDRList: make([]string, 0),
 		PodCIDRList:     make([]string, 0),
+		GatewayPods: GatewayPodRules{
+			{
+				Namespace: "higress-system",
+				Labels: map[string]string{
+					"app": "higress-gateway",
+				},
+			},
+			{
+				Namespace: "devbox-system",
+				Labels: map[string]string{
+					"app.kubernetes.io/name": "sshgate",
+				},
+				RequireExposedPort: boolPtr(false),
+				SrcPorts:           []uint32{22},
+			},
+		},
 	}
 }
 
@@ -171,6 +265,7 @@ type MockConfig struct { // envPrefix: MOCK_
 	TrackedHostIP      string `env:"TRACKED_HOST_IP"`
 	TrackedWorldIP     string `env:"TRACKED_WORLD_IP"`
 	TrackedSkippedIP   string `env:"TRACKED_SKIPPED_IP"`
+	TrackedGatewayPod  string `env:"TRACKED_GATEWAY_POD_IP"`
 	TrackedExposedPort uint32 `env:"TRACKED_EXPOSED_PORT"`
 }
 
@@ -180,6 +275,7 @@ func NewMockConfig() MockConfig {
 		TrackedHostIP:      "",
 		TrackedWorldIP:     "",
 		TrackedSkippedIP:   "",
+		TrackedGatewayPod:  "",
 		TrackedExposedPort: 0,
 	}
 }

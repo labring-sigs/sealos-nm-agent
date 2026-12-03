@@ -2,6 +2,7 @@ package k8s_watcher
 
 import (
 	"context"
+	"slices"
 
 	"github.com/dinoallo/sealos-networkmanager-agent/api/structs"
 	"github.com/dinoallo/sealos-networkmanager-agent/internal/conf"
@@ -27,6 +28,10 @@ type PodWatcherParams struct {
 	*runtime.Scheme
 	modules.Classifier
 	conf.PodWatcherConfig
+	// GatewayPods lists rules selecting pod-network gateway pods (e.g. Higress
+	// gateway or DevBox sshgate). Rules are OR-ed; namespace and labels within
+	// a single rule are AND-ed.
+	GatewayPods conf.GatewayPodRules
 }
 
 type PodWatcher struct {
@@ -78,6 +83,14 @@ func (w *PodWatcher) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	if err := w.RegisterPod(addr, podMeta); err != nil {
 		return ctrl.Result{}, err
 	}
+	// Keep the gateway pod policy table in sync with the current pod state.
+	if policies := w.matchGatewayPodPolicies(&pod); len(policies) > 0 {
+		if err := w.RegisterGatewayPod(addr, policies); err != nil {
+			return ctrl.Result{}, err
+		}
+	} else if err := w.UnregisterGatewayPod(addr); err != nil {
+		return ctrl.Result{}, err
+	}
 	w.podAddrs.Store(podHash, addr)
 	return ctrl.Result{}, nil
 }
@@ -94,22 +107,78 @@ func (w *PodWatcher) unregisterPodAddress(podHash, currentAddr string) error {
 	return nil
 }
 
+// matchGatewayPodPolicies returns the accounting policies of every configured
+// gateway rule matching pod. Host-network pods are excluded because they use
+// the node IP and are already handled by the host-network traffic path.
+func (w *PodWatcher) matchGatewayPodPolicies(pod *corev1.Pod) []modules.GatewayPodPolicy {
+	if pod == nil || pod.Spec.HostNetwork || len(w.GatewayPods) == 0 {
+		return nil
+	}
+	podLabels := pod.GetLabels()
+	var policies []modules.GatewayPodPolicy
+	for _, rule := range w.GatewayPods {
+		if !ruleMatchesPod(rule, pod.Namespace, podLabels) {
+			continue
+		}
+		var srcPorts map[uint32]struct{}
+		if len(rule.SrcPorts) > 0 {
+			srcPorts = make(map[uint32]struct{}, len(rule.SrcPorts))
+			for _, port := range rule.SrcPorts {
+				srcPorts[port] = struct{}{}
+			}
+		}
+		policies = append(policies, modules.GatewayPodPolicy{
+			RequireExposedPort: rule.ShouldRequireExposedPort(),
+			SrcPorts:           srcPorts,
+		})
+	}
+	return policies
+}
+
+func ruleMatchesPod(rule conf.GatewayPodRule, namespace string, podLabels map[string]string) bool {
+	if len(rule.Labels) == 0 {
+		return false
+	}
+	if rule.Namespace != "" && rule.Namespace != namespace {
+		return false
+	}
+	for k, v := range rule.Labels {
+		if val, ok := podLabels[k]; !ok || val != v {
+			return false
+		}
+	}
+	return true
+}
+
+func gatewayPoliciesEqual(a, b []modules.GatewayPodPolicy) bool {
+	return slices.EqualFunc(a, b, func(x, y modules.GatewayPodPolicy) bool {
+		return x.Equal(y)
+	})
+}
+
+// updateEventFilter enqueues a pod when its IP, hostNetwork mode, or matched
+// gateway policies change.
+func (w *PodWatcher) updateEventFilter(ue event.UpdateEvent) bool {
+	oldPod, oldOK := ue.ObjectOld.(*corev1.Pod)
+	if !oldOK || oldPod == nil {
+		return false
+	}
+	newPod, newOK := ue.ObjectNew.(*corev1.Pod)
+	if !newOK || newPod == nil {
+		return false
+	}
+	if oldPod.Status.PodIP != newPod.Status.PodIP || oldPod.Spec.HostNetwork != newPod.Spec.HostNetwork {
+		return true
+	}
+	return !gatewayPoliciesEqual(w.matchGatewayPodPolicies(oldPod), w.matchGatewayPodPolicies(newPod))
+}
+
 func (w *PodWatcher) SetupWithManager(mgr ctrl.Manager) error {
 	//TODO: configure max concurrent reconciles
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&corev1.Pod{}).
 		WithEventFilter(predicate.Funcs{
-			UpdateFunc: func(ue event.UpdateEvent) bool {
-				oldPod, oldOK := ue.ObjectOld.(*corev1.Pod)
-				if !oldOK || oldPod == nil {
-					return false
-				}
-				newPod, newOK := ue.ObjectNew.(*corev1.Pod)
-				if !newOK || newPod == nil {
-					return false
-				}
-				return oldPod.Status.PodIP != newPod.Status.PodIP
-			},
+			UpdateFunc: w.updateEventFilter,
 		}).
 		WithOptions(controller.Options{MaxConcurrentReconciles: w.MaxWorker}).
 		Complete(w)

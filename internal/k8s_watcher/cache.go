@@ -1,7 +1,10 @@
 package k8s_watcher
 
 import (
+	"slices"
+
 	ciliumv2 "github.com/cilium/cilium/pkg/k8s/apis/cilium.io/v2"
+	"github.com/dinoallo/sealos-networkmanager-agent/internal/conf"
 	podlib "github.com/dinoallo/sealos-networkmanager-agent/pkg/pod"
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
@@ -25,12 +28,12 @@ var cachedPodLabelKeys = []string{
 	podlib.DEVBOX_TYPE_LABEL_KEY,
 }
 
-func CacheOptions() cache.Options {
+func CacheOptions(classifierCfg conf.ClassifierConfig) cache.Options {
 	return cache.Options{
 		DefaultTransform: stripManagedFields,
 		ByObject: map[client.Object]cache.ByObject{
 			&corev1.Pod{}: {
-				Transform: transformPod,
+				Transform: newPodTransform(gatewayPodLabelKeys(classifierCfg.GatewayPods)...),
 			},
 			&corev1.Service{}: {
 				Transform: transformService,
@@ -55,37 +58,72 @@ func stripManagedFields(obj any) (any, error) {
 	return obj, nil
 }
 
+// transformPod keeps only the labels used by the pod type classifier.
 func transformPod(obj any) (any, error) {
-	pod, ok := obj.(*corev1.Pod)
-	if !ok {
-		return obj, nil
-	}
+	return newPodTransform()(obj)
+}
 
-	ports := make([]corev1.ContainerPort, 0)
-	for _, container := range pod.Spec.Containers {
-		for _, port := range container.Ports {
-			ports = append(ports, corev1.ContainerPort{
-				Name:          port.Name,
-				ContainerPort: port.ContainerPort,
-			})
+// newPodTransform builds the pod cache transform. Besides the keys used by the
+// pod type classifier, it keeps the label keys referenced by the configured
+// gateway pod rules and Spec.HostNetwork so the pod watcher can match them.
+func newPodTransform(extraLabelKeys ...string) func(any) (any, error) {
+	labelKeys := make([]string, 0, len(cachedPodLabelKeys)+len(extraLabelKeys))
+	labelKeys = append(labelKeys, cachedPodLabelKeys...)
+	labelKeys = append(labelKeys, extraLabelKeys...)
+	return func(obj any) (any, error) {
+		pod, ok := obj.(*corev1.Pod)
+		if !ok {
+			return obj, nil
+		}
+
+		ports := make([]corev1.ContainerPort, 0)
+		for _, container := range pod.Spec.Containers {
+			for _, port := range container.Ports {
+				ports = append(ports, corev1.ContainerPort{
+					Name:          port.Name,
+					ContainerPort: port.ContainerPort,
+				})
+			}
+		}
+		var containers []corev1.Container
+		if len(ports) > 0 {
+			containers = []corev1.Container{{Ports: ports}}
+		}
+
+		return &corev1.Pod{
+			TypeMeta:   pod.TypeMeta,
+			ObjectMeta: slimObjectMeta(pod.ObjectMeta, labelKeys...),
+			Spec: corev1.PodSpec{
+				HostNetwork: pod.Spec.HostNetwork,
+				Containers:  containers,
+			},
+			Status: corev1.PodStatus{
+				PodIP:  pod.Status.PodIP,
+				HostIP: pod.Status.HostIP,
+			},
+		}, nil
+	}
+}
+
+// gatewayPodLabelKeys returns the deduplicated label keys referenced by the
+// configured gateway pod rules; these must survive the pod cache transform.
+func gatewayPodLabelKeys(rules conf.GatewayPodRules) []string {
+	seen := make(map[string]struct{})
+	keys := make([]string, 0, len(rules))
+	for _, rule := range rules {
+		for key := range rule.Labels {
+			if key == "" {
+				continue
+			}
+			if _, ok := seen[key]; ok {
+				continue
+			}
+			seen[key] = struct{}{}
+			keys = append(keys, key)
 		}
 	}
-	var containers []corev1.Container
-	if len(ports) > 0 {
-		containers = []corev1.Container{{Ports: ports}}
-	}
-
-	return &corev1.Pod{
-		TypeMeta:   pod.TypeMeta,
-		ObjectMeta: slimObjectMeta(pod.ObjectMeta, cachedPodLabelKeys...),
-		Spec: corev1.PodSpec{
-			Containers: containers,
-		},
-		Status: corev1.PodStatus{
-			PodIP:  pod.Status.PodIP,
-			HostIP: pod.Status.HostIP,
-		},
-	}, nil
+	slices.Sort(keys)
+	return keys
 }
 
 func transformService(obj any) (any, error) {

@@ -94,26 +94,48 @@ func (h *TrafficEventHandler) handlePodEgress(ctx context.Context) error {
 				h.podEgressItemsToDump <- item
 			}()
 		}
-		srcAddr := item.Meta.Src.IP
-		dstAddr := item.Meta.Dst.IP
-		srcAddrType, err := h.GetAddrType(srcAddr)
-		if err != nil {
+		if err := h.handlePodEgressItem(ctx, &item); err != nil {
 			return err
-		}
-		dstAddrType, err := h.GetAddrType(dstAddr)
-		if err != nil {
-			return err
-		}
-		if checkSkipped(srcAddrType, dstAddrType) {
-			return nil
-		}
-		if srcAddrType == modules.AddrTypePod && (dstAddrType == modules.AddrTypeWorld || dstAddrType == modules.AddrTypeHost || dstAddrType == modules.AddrTypeCiliumHost || dstAddrType == modules.AddrTypeNode) {
-			if err := h.handleOutboundTrafficFromPod(ctx, item.Meta.Src, dstAddrType, &item); err != nil {
-				return err
-			}
 		}
 	}
 	return nil
+}
+
+// handlePodEgressItem accounts the outbound traffic of a decoded pod egress
+// event. Traffic destined for a pod-network gateway pod (e.g. Higress gateway
+// or DevBox sshgate) is evaluated against its registered policies; ordinary
+// pod-to-pod traffic is skipped before touching pod metadata or port tables.
+func (h *TrafficEventHandler) handlePodEgressItem(ctx context.Context, item *structsapi.RawTraffic) error {
+	srcAddrType, err := h.GetAddrType(item.Meta.Src.IP)
+	if err != nil {
+		return err
+	}
+	dstAddrType, err := h.GetAddrType(item.Meta.Dst.IP)
+	if err != nil {
+		return err
+	}
+	if checkSkipped(srcAddrType, dstAddrType) {
+		return nil
+	}
+	if srcAddrType != modules.AddrTypePod {
+		return nil
+	}
+	var gatewayPolicies []modules.GatewayPodPolicy
+	switch dstAddrType {
+	case modules.AddrTypeWorld, modules.AddrTypeHost, modules.AddrTypeCiliumHost, modules.AddrTypeNode:
+	case modules.AddrTypePod:
+		policies, isGatewayPod, err := h.GetGatewayPodPolicies(item.Meta.Dst.IP)
+		if err != nil {
+			return err
+		}
+		if !isGatewayPod || len(policies) == 0 {
+			return nil
+		}
+		gatewayPolicies = policies
+	default:
+		return nil
+	}
+	return h.handleOutboundTrafficFromPod(ctx, item.Meta.Src, dstAddrType, gatewayPolicies, item)
 }
 
 func (h *TrafficEventHandler) handlePodEgressNotis(ctx context.Context) error {
@@ -228,7 +250,7 @@ func (h *TrafficEventHandler) dumpPodEgress(ctx context.Context) error {
 	}
 }
 
-func (h *TrafficEventHandler) handleOutboundTrafficFromPod(ctx context.Context, addrInfo structsapi.RawTrafficAddrInfo, dstAddrType modules.AddrType, item *structsapi.RawTraffic) error {
+func (h *TrafficEventHandler) handleOutboundTrafficFromPod(ctx context.Context, addrInfo structsapi.RawTrafficAddrInfo, dstAddrType modules.AddrType, gatewayPolicies []modules.GatewayPodPolicy, item *structsapi.RawTraffic) error {
 	podAddr := addrInfo.IP
 	podPort := addrInfo.Port
 	podMeta, exists := h.GetPodMeta(podAddr)
@@ -248,17 +270,36 @@ func (h *TrafficEventHandler) handleOutboundTrafficFromPod(ctx context.Context, 
 		}
 		return nil
 	}
-	// check if the outbound traffic from exposed ports
+	// Pod-network gateway path (hostPort mode): evaluate registered gateway policies.
+	if dstAddrType == modules.AddrTypePod {
+		var isFromExposedPort bool
+		var checkedExposed bool
+		for _, policy := range gatewayPolicies {
+			if policy.RequireExposedPort && !checkedExposed {
+				var err error
+				isFromExposedPort, err = h.IsPortExposed(podAddr, podPort)
+				if err != nil {
+					return err
+				}
+				checkedExposed = true
+			}
+			if policy.Matches(podPort, isFromExposedPort) {
+				tag := taglib.GetTagSrcPortN(podPort)
+				return h.updatePodMetric(ctx, podAddr, *tag, podMeta, podMetric)
+			}
+		}
+		return nil
+	}
+	// Host-network gateway and NodePort paths: traffic returns via a non-pod address.
 	isFromExposedPort, err := h.IsPortExposed(podAddr, podPort)
 	if err != nil {
 		return err
 	}
-	// check if the outbound traffic from node ports
 	isFromNodePort, err := h.IsPortNodePort(podAddr, podPort)
 	if err != nil {
 		return err
 	}
-	if (isFromExposedPort || isFromNodePort) && dstAddrType != modules.AddrTypePod {
+	if isFromExposedPort || isFromNodePort {
 		tag := taglib.GetTagSrcPortN(podPort)
 		if err := h.updatePodMetric(ctx, podAddr, *tag, podMeta, podMetric); err != nil {
 			return err

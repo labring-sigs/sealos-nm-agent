@@ -226,6 +226,13 @@ func (failingExposureClassifier) RegisterHostAddr(string) error         { return
 func (failingExposureClassifier) UnregisterHostAddr(string) error       { return nil }
 func (failingExposureClassifier) RegisterCiliumHostAddr(string) error   { return nil }
 func (failingExposureClassifier) UnregisterCiliumHostAddr(string) error { return nil }
+func (failingExposureClassifier) RegisterGatewayPod(string, []modules.GatewayPodPolicy) error {
+	return nil
+}
+func (failingExposureClassifier) UnregisterGatewayPod(string) error { return nil }
+func (failingExposureClassifier) GetGatewayPodPolicies(string) ([]modules.GatewayPodPolicy, bool, error) {
+	return nil, false, nil
+}
 func (failingExposureClassifier) GetPodMeta(string) (structs.PodMeta, bool) {
 	return structs.PodMeta{}, false
 }

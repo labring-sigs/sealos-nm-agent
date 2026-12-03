@@ -125,6 +125,32 @@ TS_FORCE_GENERAL_COLL=false
 TS_FLUSH_TIMEOUT=5s
 ```
 
+### Gateway accounting settings
+
+Pod-network gateway pods (e.g. a Higress gateway or a DevBox sshgate) are
+matched with `CLS_GATEWAY_PODS`, a single YAML or JSON list. Rules are OR-ed;
+`namespace` and `labels` within a rule are AND-ed. Outbound traffic sent to a
+matched pod IP is accounted when the matching rule accepts it:
+`requireExposedPort` (default true) gates accounting on the source port being
+exposed through a Kubernetes Ingress, and `srcPorts` restricts accounting to
+responses from these source ports.
+
+Leaving the variable unset, empty, or whitespace-only keeps the built-in
+defaults; an explicit `[]` disables gateway accounting.
+
+```yaml
+CLS_GATEWAY_PODS: |-
+  - namespace: higress-system
+    labels:
+      app: higress-gateway
+  - namespace: devbox-system
+    labels:
+      app.kubernetes.io/name: sshgate
+    requireExposedPort: false
+    srcPorts:
+      - 22
+```
+
 ## Deployment model
 
 A typical Kubernetes deployment uses:

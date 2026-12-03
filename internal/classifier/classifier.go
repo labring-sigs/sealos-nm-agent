@@ -47,6 +47,7 @@ type RawTrafficClassifier struct {
 	specialPortTables *xsync.MapOf[string, *specialPortTable]
 	hostAddrs         *xsync.MapOf[string, struct{}]
 	ciliumHostAddrs   *xsync.MapOf[string, struct{}]
+	gatewayPods       *xsync.MapOf[string, []modules.GatewayPodPolicy]
 	skippedCIDRs      []netip.Prefix
 	privateCIDRs      []netip.Prefix
 	podCIDRs          []netip.Prefix
@@ -106,6 +107,7 @@ func NewRawTrafficClassifer(params RawTrafficClassifierParams) (*RawTrafficClass
 		specialPortTables:          xsync.NewMapOf[*specialPortTable](),
 		hostAddrs:                  xsync.NewMapOf[struct{}](),
 		ciliumHostAddrs:            xsync.NewMapOf[struct{}](),
+		gatewayPods:                xsync.NewMapOf[[]modules.GatewayPodPolicy](),
 		RawTrafficClassifierParams: params,
 		skippedCIDRs:               skippedCIDRs,
 		podCIDRs:                   podCIDRs,
@@ -123,6 +125,7 @@ func (c *RawTrafficClassifier) RegisterPod(addr string, podMeta structs.PodMeta)
 func (c *RawTrafficClassifier) UnregisterPod(addr string) error {
 	c.podMetaTable.LoadAndDelete(addr)
 	c.specialPortTables.Delete(addr)
+	c.gatewayPods.Delete(addr)
 	return nil
 }
 
@@ -182,6 +185,34 @@ func (c *RawTrafficClassifier) RegisterCiliumHostAddr(ciliumHostAddr string) err
 
 func (c *RawTrafficClassifier) UnregisterCiliumHostAddr(ciliumHostAddr string) error {
 	c.ciliumHostAddrs.Delete(ciliumHostAddr)
+	return nil
+}
+
+func (c *RawTrafficClassifier) RegisterGatewayPod(addr string, policies []modules.GatewayPodPolicy) error {
+	if len(policies) == 0 {
+		c.gatewayPods.Delete(addr)
+		return nil
+	}
+	copied := make([]modules.GatewayPodPolicy, len(policies))
+	for i, p := range policies {
+		var ports map[uint32]struct{}
+		if len(p.SrcPorts) > 0 {
+			ports = make(map[uint32]struct{}, len(p.SrcPorts))
+			for port := range p.SrcPorts {
+				ports[port] = struct{}{}
+			}
+		}
+		copied[i] = modules.GatewayPodPolicy{
+			RequireExposedPort: p.RequireExposedPort,
+			SrcPorts:           ports,
+		}
+	}
+	c.gatewayPods.Store(addr, copied)
+	return nil
+}
+
+func (c *RawTrafficClassifier) UnregisterGatewayPod(addr string) error {
+	c.gatewayPods.Delete(addr)
 	return nil
 }
 
@@ -286,6 +317,11 @@ func (c *RawTrafficClassifier) IsHostAddr(addr string) (bool, error) {
 func (c *RawTrafficClassifier) IsCiliumHostAddr(addr string) (bool, error) {
 	_, loaded := c.ciliumHostAddrs.Load(addr)
 	return loaded, nil
+}
+
+func (c *RawTrafficClassifier) GetGatewayPodPolicies(addr string) ([]modules.GatewayPodPolicy, bool, error) {
+	policies, loaded := c.gatewayPods.Load(addr)
+	return policies, loaded, nil
 }
 
 func (c *RawTrafficClassifier) IsSkippedAddr(addr string) (bool, error) {

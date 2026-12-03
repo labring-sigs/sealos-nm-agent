@@ -144,7 +144,7 @@ func main() {
 	mgr, err := ctrl.NewManager(ctrl.GetConfigOrDie(), ctrl.Options{
 		Scheme:         scheme,
 		LeaderElection: false,
-		Cache:          k8s_watcher.CacheOptions(),
+		Cache:          k8s_watcher.CacheOptions(globalConfig.ClassifierConfig),
 		Metrics: metricsserver.Options{
 			BindAddress: "0",
 		},
@@ -255,11 +255,13 @@ func startClassifier() error {
 	} else {
 		mockConfig := globalConfig.MockConfig
 		cfg := mock.DummyClassifierConfig{
-			PodAddr:     mockConfig.TrackedPodIP,
-			HostAddr:    mockConfig.TrackedHostIP,
-			WorldAddr:   mockConfig.TrackedWorldIP,
-			SkippedAddr: mockConfig.TrackedSkippedIP,
-			PodPort:     mockConfig.TrackedExposedPort,
+			PodAddr:           mockConfig.TrackedPodIP,
+			HostAddr:          mockConfig.TrackedHostIP,
+			WorldAddr:         mockConfig.TrackedWorldIP,
+			SkippedAddr:       mockConfig.TrackedSkippedIP,
+			GatewayPodAddr:    mockConfig.TrackedGatewayPod,
+			TrackedPodPort:    mockConfig.TrackedExposedPort,
+			GatewayPodSrcPort: mockConfig.TrackedExposedPort,
 		}
 		c := mock.NewDummyClassifier(cfg)
 		mainClassifier = c
@@ -345,6 +347,7 @@ func startPodWatcher() error {
 		Scheme:           mainMgr.GetScheme(),
 		Classifier:       mainClassifier,
 		PodWatcherConfig: globalConfig.PodWatcherConfig,
+		GatewayPods:      globalConfig.ClassifierConfig.GatewayPods,
 	}
 	w, err := k8s_watcher.NewPodWatcher(p)
 	if err != nil {

@@ -29,12 +29,14 @@ type recordingClassifier struct {
 	mu          sync.Mutex
 	pods        map[string]structs.PodMeta
 	ciliumAddrs map[string]struct{}
+	gatewayPods map[string][]modules.GatewayPodPolicy
 }
 
 func newRecordingClassifier() *recordingClassifier {
 	return &recordingClassifier{
 		pods:        make(map[string]structs.PodMeta),
 		ciliumAddrs: make(map[string]struct{}),
+		gatewayPods: make(map[string][]modules.GatewayPodPolicy),
 	}
 }
 
@@ -49,7 +51,31 @@ func (c *recordingClassifier) UnregisterPod(addr string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	delete(c.pods, addr)
+	// mirrors RawTrafficClassifier: an address that is no longer a pod must not
+	// stay marked as a gateway pod
+	delete(c.gatewayPods, addr)
 	return nil
+}
+
+func (c *recordingClassifier) RegisterGatewayPod(addr string, policies []modules.GatewayPodPolicy) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.gatewayPods[addr] = policies
+	return nil
+}
+
+func (c *recordingClassifier) UnregisterGatewayPod(addr string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.gatewayPods, addr)
+	return nil
+}
+
+func (c *recordingClassifier) GetGatewayPodPolicies(addr string) ([]modules.GatewayPodPolicy, bool, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	policies, exists := c.gatewayPods[addr]
+	return policies, exists, nil
 }
 
 func (c *recordingClassifier) RegisterCiliumHostAddr(addr string) error {
@@ -77,6 +103,13 @@ func (c *recordingClassifier) hasCiliumAddr(addr string) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	_, exists := c.ciliumAddrs[addr]
+	return exists
+}
+
+func (c *recordingClassifier) hasGatewayPod(addr string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	_, exists := c.gatewayPods[addr]
 	return exists
 }
 
