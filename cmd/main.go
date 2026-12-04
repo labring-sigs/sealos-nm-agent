@@ -35,7 +35,6 @@ import (
 )
 
 var (
-	mainNetlib              netlib.NetLib = netlib.NewNMNetLib()
 	mainDB                  dblib.DB
 	mainClassifier          modules.Classifier
 	mainTrafficStore        modules.TrafficStore
@@ -222,6 +221,7 @@ func startTrafficFactory(ctx context.Context) (error, func()) {
 	p := traffic.TrafficFactoryParams{
 		Host:                    globalConfig.Host,
 		EnableHostTraffic:       globalConfig.EnableHostTraffic,
+		HostNetnsPath:           globalConfig.HostNetnsPath,
 		ParentLogger:            mainLogger,
 		BPFTrafficFactoryConfig: globalConfig.BPFTrafficFactoryConfig,
 		TrafficStore:            mainTrafficStore,
@@ -300,21 +300,29 @@ func startHostDevWatcher(ctx context.Context) (error, func()) {
 	if !globalConfig.EnableHostTraffic {
 		return nil, nil
 	}
+	hostNetlib, err := netlib.NewNMNetLibAt(globalConfig.HostNetnsPath)
+	if err != nil {
+		return errors.Join(err, ErrStartingHostDevWatcher), nil
+	}
 	p := node_watcher.HostDevWatcherParams{
 		ParentLogger:         mainLogger,
-		NetLib:               mainNetlib,
+		NetLib:               hostNetlib,
 		BPFTrafficFactory:    mainTrafficFactory,
 		Classifier:           mainClassifier,
 		HostDevWatcherConfig: globalConfig.HostDevWatcherConfig,
 	}
 	w, err := node_watcher.NewHostDevWatcher(p)
 	if err != nil {
+		hostNetlib.Close()
 		return errors.Join(err, ErrStartingHostDevWatcher), nil
 	}
 	if err := w.Start(ctx); err != nil {
+		hostNetlib.Close()
 		return errors.Join(err, ErrStartingHostDevWatcher), nil
 	}
-	closeHostDevWatcher := func() {}
+	closeHostDevWatcher := func() {
+		hostNetlib.Close()
+	}
 	return nil, closeHostDevWatcher
 }
 
