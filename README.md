@@ -204,7 +204,7 @@ The provided manifests drop all capabilities and add back only what the agent ne
 - `SYS_ADMIN`: enter the target network namespaces with `setns(2)` (required for both host and pod traffic)
 - `SYS_RESOURCE`: raise `RLIMIT_MEMLOCK` on kernels older than 5.11
 
-The optional init container from the host traffic section runs once with `SYS_ADMIN` and `SYS_PTRACE` and leaves the main container untouched.
+The optional init container from the host traffic section runs once with `SYS_ADMIN`, `SYS_CHROOT` and `SYS_PTRACE` and leaves the main container untouched.
 
 No `hostNetwork` is required.
 
