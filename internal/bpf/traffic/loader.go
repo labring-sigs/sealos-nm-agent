@@ -27,13 +27,17 @@ const (
 
 var (
 	ErrCheckingNetNsExists = errors.New("failed to check if the netns exists")
+	ErrHostTrafficDisabled = errors.New("host traffic is disabled")
+	ErrHostNetnsNotSet     = errors.New("host netns path is not set")
 )
 
 type TrafficHookerParams struct {
-	ParentLogger     log.Logger
-	TrafficObjs      *trafficObjects
-	MaxWorkerCount   int
-	MaxUpdateRetries uint64
+	ParentLogger      log.Logger
+	TrafficObjs       *trafficObjects
+	MaxWorkerCount    int
+	MaxUpdateRetries  uint64
+	EnableHostTraffic bool
+	HostNetnsPath     string
 }
 
 type TrafficHooker struct {
@@ -107,9 +111,15 @@ func NewTrafficHooker(params TrafficHookerParams) (*TrafficHooker, error) {
 	if err != nil {
 		return nil, err
 	}
-	hostNetnsEntry, err := NewNetNsEntry("")
-	if err != nil {
-		return nil, err
+	var hostNetnsEntry *NetNsEntry
+	if params.EnableHostTraffic {
+		if params.HostNetnsPath == "" {
+			return nil, ErrHostNetnsNotSet
+		}
+		hostNetnsEntry, err = NewNetNsEntryFromPath(params.HostNetnsPath)
+		if err != nil {
+			return nil, err
+		}
 	}
 	return &TrafficHooker{
 		Logger:              logger,
@@ -143,12 +153,14 @@ func (h *TrafficHooker) Close() error {
 	}
 	h.netNsEntries.Range(cleanUp)
 	// clean up for host
-	if err = h.hostNetNsEntry.cleanUpFiltersOnAllIfs(); err != nil {
-		h.Errorf("failed to remove the filters for all interfaces in the host netns: %v", err)
-	} else {
-		h.Debugf("successfully remove the filters for all interfaces in the host netns")
+	if h.hostNetNsEntry != nil {
+		if err = h.hostNetNsEntry.cleanUpFiltersOnAllIfs(); err != nil {
+			h.Errorf("failed to remove the filters for all interfaces in the host netns: %v", err)
+		} else {
+			h.Debugf("successfully remove the filters for all interfaces in the host netns")
+		}
+		h.hostNetNsEntry.Close()
 	}
-	h.hostNetNsEntry.Close()
 	return err
 }
 
@@ -172,6 +184,9 @@ func (h *TrafficHooker) tryUpdatingTCHooksForHost(ifName string) error {
 
 func (h *TrafficHooker) updateTCHooksForHost(ifName string) error {
 	e := h.hostNetNsEntry
+	if e == nil {
+		return ErrHostTrafficDisabled
+	}
 	// verify that the interface still exists
 	exists, err := e.checkLinkExists(ifName)
 	if err != nil {

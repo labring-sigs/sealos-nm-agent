@@ -6,6 +6,7 @@ import (
 	"net/netip"
 
 	"github.com/vishvananda/netlink"
+	netns "github.com/vishvananda/netns"
 	"golang.org/x/sys/unix"
 )
 
@@ -20,14 +21,60 @@ type NetLib interface {
 }
 
 type NMNetLib struct {
+	handle *netlink.Handle
 }
 
 func NewNMNetLib() *NMNetLib {
 	return &NMNetLib{}
 }
 
+// NewNMNetLibAt returns a NetLib that operates on the network namespace
+// identified by nsPath, such as /proc/1/ns/net.
+func NewNMNetLibAt(nsPath string) (*NMNetLib, error) {
+	nsHandle, err := netns.GetFromPath(nsPath)
+	if err != nil {
+		return nil, err
+	}
+	handle, err := netlink.NewHandleAt(nsHandle)
+	closeErr := nsHandle.Close()
+	if err != nil || closeErr != nil {
+		if handle != nil {
+			handle.Close()
+		}
+		return nil, errors.Join(err, closeErr)
+	}
+	return &NMNetLib{handle: handle}, nil
+}
+
+func (l *NMNetLib) Close() {
+	if l != nil && l.handle != nil {
+		l.handle.Close()
+	}
+}
+
+func (l *NMNetLib) linkList() ([]netlink.Link, error) {
+	if l.handle != nil {
+		return l.handle.LinkList()
+	}
+	return netlink.LinkList()
+}
+
+func (l *NMNetLib) linkByName(linkName string) (netlink.Link, error) {
+	if l.handle != nil {
+		return l.handle.LinkByName(linkName)
+	}
+	return netlink.LinkByName(linkName)
+}
+
+func (l *NMNetLib) addrList(link netlink.Link, family int) ([]netlink.Addr, error) {
+	if l.handle != nil {
+		return l.handle.AddrList(link, family)
+	}
+	return netlink.AddrList(link, family)
+}
+
 func (l *NMNetLib) Interfaces() ([]net.Interface, error) {
-	links, err := netlink.LinkList()
+	links, err := l.linkList()
 	if err != nil {
 		return nil, err
 	}
@@ -46,7 +93,7 @@ func (l *NMNetLib) Interfaces() ([]net.Interface, error) {
 }
 
 func (l *NMNetLib) AddrsByLinkName(linkName string) ([]netip.Addr, error) {
-	link, err := netlink.LinkByName(linkName)
+	link, err := l.linkByName(linkName)
 	if err != nil {
 		switch err.(type) {
 		case netlink.LinkNotFoundError:
@@ -55,7 +102,7 @@ func (l *NMNetLib) AddrsByLinkName(linkName string) ([]netip.Addr, error) {
 			return nil, errors.Join(err, ErrFailedToFindInterface)
 		}
 	}
-	addrs, err := netlink.AddrList(link, unix.AF_UNSPEC)
+	addrs, err := l.addrList(link, unix.AF_UNSPEC)
 	if err != nil {
 		return nil, err
 	}
