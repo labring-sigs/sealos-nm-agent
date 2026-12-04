@@ -172,7 +172,7 @@ spec:
           ' && echo "host netns bind mount ready"
         securityContext:
           capabilities:
-            add: [SYS_ADMIN, SYS_PTRACE]
+            add: [SYS_ADMIN, SYS_CHROOT, SYS_PTRACE]
             drop: [ALL]
         volumeMounts:
         - name: host-proc
