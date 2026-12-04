@@ -169,7 +169,7 @@ spec:
             fieldRef:
               fieldPath: status.hostIP
         - name: HOST_NETNS_PATH
-          value: /host/proc/1/ns/net
+          value: /proc/1/ns/net
         envFrom:
         - configMapRef:
             name: <configmap-placeholder>
@@ -191,9 +191,12 @@ spec:
         - mountPath: /run/netns
           mountPropagation: HostToContainer
           name: net-namespaces
-        - mountPath: /host/proc/1/ns/net
-          name: host-netns
-          readOnly: true
+      # hostPID exposes the host process namespace so /proc/1/ns/net names the
+      # host network namespace. A hostPath mount of that file does not work on
+      # containerd: the nsfs path is a symlink that the container runtime fails
+      # to resolve at container creation, and a bind-mounted /proc/1/ns rejects
+      # opens from the pod's PID namespace even with SYS_PTRACE.
+      hostPID: true
       dnsPolicy: ClusterFirst
       volumes:
       - name: bpf-maps
@@ -204,10 +207,6 @@ spec:
         hostPath:
           path: /run/netns
           type: Directory
-      - name: host-netns
-        hostPath:
-          path: /proc/1/ns/net
-          type: File
   updateStrategy:
     rollingUpdate:
       maxSurge: 0

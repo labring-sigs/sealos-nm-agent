@@ -206,8 +206,8 @@ type GlobalConfig struct {
 	// set `EnablePodTraffic` to true to enable watching on pods
 	EnablePodTraffic bool `env:"ENABLE_POD_TRAFFIC"`
 	// HostNetnsPath is the path to the host network namespace. It is used when
-	// EnableHostTraffic is true. The default expects the host netns file to be
-	// mounted at /host/proc/1/ns/net. With hostPID: true, /proc/1/ns/net can be used.
+	// EnableHostTraffic is true. With hostPID: true (the provided manifests),
+	// /proc/1/ns/net is the host network namespace.
 	HostNetnsPath           string `env:"HOST_NETNS_PATH"`
 	ClassifierConfig        `envPrefix:"CLS_"`
 	TrafficStoreConfig      `envPrefix:"TS_"`
@@ -228,7 +228,7 @@ func NewGlobalConfig() *GlobalConfig {
 		Host:                    "127.0.0.1",
 		EnableHostTraffic:       false,
 		EnablePodTraffic:        true,
-		HostNetnsPath:           "/host/proc/1/ns/net",
+		HostNetnsPath:           "/proc/1/ns/net",
 		ClassifierConfig:        NewClassifierConfig(),
 		TrafficStoreConfig:      NewTrafficStoreConfig(),
 		DBConfig:                NewDBConfig(),

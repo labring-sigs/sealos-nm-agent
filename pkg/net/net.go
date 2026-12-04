@@ -29,7 +29,7 @@ func NewNMNetLib() *NMNetLib {
 }
 
 // NewNMNetLibAt returns a NetLib that operates on the network namespace
-// identified by nsPath, such as /proc/1/ns/net or /host/proc/1/ns/net.
+// identified by nsPath, such as /proc/1/ns/net.
 func NewNMNetLibAt(nsPath string) (*NMNetLib, error) {
 	nsHandle, err := netns.GetFromPath(nsPath)
 	if err != nil {

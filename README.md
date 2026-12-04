@@ -143,15 +143,13 @@ deploy/cleanup_cronjob.yaml
 
 Host traffic collection is disabled by default (`ENABLE_HOST_TRAFFIC=false`). In that mode the agent runs in its pod network namespace and does not require `hostNetwork`.
 
-To enable host traffic, set `ENABLE_HOST_TRAFFIC=true`. The agent must then be able to reach the host network namespace. The provided manifests mount only the host network namespace file (`/proc/1/ns/net`) read-only at `/host/proc/1/ns/net` and set:
+To enable host traffic, set `ENABLE_HOST_TRAFFIC=true`. The agent must then be able to reach the host network namespace. The provided manifests set `hostPID: true` and:
 
 ```/dev/null/env.txt#L1-1
-HOST_NETNS_PATH=/host/proc/1/ns/net
+HOST_NETNS_PATH=/proc/1/ns/net
 ```
 
-The `host-netns` mount is read-only and unused when host traffic is disabled. It exposes only the host network namespace, not the rest of the host `/proc`.
-
-If you run the agent with `hostPID: true`, set `HOST_NETNS_PATH=/proc/1/ns/net` instead and remove the `host-netns` volume.
+With `hostPID: true`, `/proc/1` in the container is the host init process, so `/proc/1/ns/net` names the host network namespace. A `hostPath` mount of that file is not an alternative: on containerd the container runtime fails to generate the container spec for the nsfs symlink (`failed to resolve symlink ... net:[...]`), and a bind-mounted `/proc/1/ns` directory rejects opens from the pod's PID namespace even with `SYS_PTRACE`. `hostPID` is harmless while host traffic is disabled; nothing reads `/proc/1` in that mode.
 
 ### Required capabilities
 
@@ -162,7 +160,7 @@ The provided manifests drop all capabilities and add back only what the agent ne
 - `SYS_ADMIN`: enter the target network namespaces with `setns(2)` (required for both host and pod traffic)
 - `SYS_RESOURCE`: raise `RLIMIT_MEMLOCK` on kernels older than 5.11
 
-No `hostNetwork` or `hostPID` is required.
+No `hostNetwork` is required; `hostPID` is required only to reach the host network namespace for host traffic.
 
 ## Image layout
 

@@ -51,7 +51,7 @@ func NewNetNsEntry(netnsName string) (*NetNsEntry, error) {
 }
 
 // NewNetNsEntryFromPath creates an entry for the network namespace identified
-// by nsPath, such as the host network namespace at /host/proc/1/ns/net.
+// by nsPath, such as the host network namespace at /proc/1/ns/net.
 func NewNetNsEntryFromPath(nsPath string) (*NetNsEntry, error) {
 	newHooker, err := tc_bpf.NewTcBpfHookerFromPath(nsPath)
 	if err != nil {
