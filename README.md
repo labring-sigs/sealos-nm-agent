@@ -153,6 +153,8 @@ Alternatives that do not work on containerd: a `hostPath` mount of `/proc/1/ns/n
 
 `hostPID`, the AppArmor annotation and `SYS_PTRACE` are only exercised while host traffic is enabled; with `ENABLE_HOST_TRAFFIC=false` nothing reads `/proc/1`.
 
+Host traffic is collected by a legacy `clsact` tc filter on each host device. On kernels where a `tcx` program already occupies the device's egress hook — Cilium attaches `cil_to_netdev` that way — the kernel does not execute the legacy filter, so no host traffic is recorded. Verified on a Cilium 1.15 cluster (kernel 6.8): the filter attaches without error but its run count stays zero, while the same program on pod devices collects normally. Environments that attach host devices with legacy tc only are unaffected.
+
 ### Required capabilities
 
 The provided manifests drop all capabilities and add back only what the agent needs:
