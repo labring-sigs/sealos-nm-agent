@@ -47,13 +47,25 @@ func NewNetNsEntry(netnsName string) (*NetNsEntry, error) {
 	if err != nil {
 		return nil, err
 	}
-	entries := xsync.NewMapOf[*IfEntry]()
-	netnsEntry := &NetNsEntry{
-		Name:      netnsName,
-		IfEntries: entries,
-		Hooker:    newHooker,
+	return newNetNsEntry(netnsName, newHooker), nil
+}
+
+// NewNetNsEntryFromPath creates an entry for the network namespace identified
+// by nsPath, such as the host network namespace at /host/proc/1/ns/net.
+func NewNetNsEntryFromPath(nsPath string) (*NetNsEntry, error) {
+	newHooker, err := tc_bpf.NewTcBpfHookerFromPath(nsPath)
+	if err != nil {
+		return nil, err
 	}
-	return netnsEntry, nil
+	return newNetNsEntry(nsPath, newHooker), nil
+}
+
+func newNetNsEntry(name string, hooker *tc_bpf.TcBpfHooker) *NetNsEntry {
+	return &NetNsEntry{
+		Name:      name,
+		IfEntries: xsync.NewMapOf[*IfEntry](),
+		Hooker:    hooker,
+	}
 }
 
 func (e *NetNsEntry) Close() {

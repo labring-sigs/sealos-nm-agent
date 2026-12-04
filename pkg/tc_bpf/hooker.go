@@ -44,6 +44,25 @@ func NewTcBpfHooker(nsName string) (*TcBpfHooker, error) {
 	return &hooker, nil
 }
 
+// NewTcBpfHookerFromPath returns a hooker that operates on the network
+// namespace identified by nsPath, such as /proc/1/ns/net or
+// /host/proc/1/ns/net.
+func NewTcBpfHookerFromPath(nsPath string) (*TcBpfHooker, error) {
+	nsHandle, err := netns.GetFromPath(nsPath)
+	if err != nil {
+		return nil, err
+	}
+	handle, err := netlink.NewHandleAt(nsHandle)
+	closeErr := nsHandle.Close()
+	if err != nil || closeErr != nil {
+		if handle != nil {
+			handle.Close()
+		}
+		return nil, errors.Join(err, closeErr)
+	}
+	return &TcBpfHooker{Handle: handle}, nil
+}
+
 func (h *TcBpfHooker) Close() {
 	if h != nil && h.Handle != nil {
 		h.Handle.Close()

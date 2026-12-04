@@ -17,6 +17,7 @@ import (
 type TrafficFactoryParams struct {
 	Host              string
 	EnableHostTraffic bool
+	HostNetnsPath     string
 	ParentLogger      log.Logger
 	conf.BPFTrafficFactoryConfig
 	modules.TrafficStore
@@ -86,10 +87,12 @@ func NewTrafficFactory(params TrafficFactoryParams) (*TrafficFactory, error) {
 		return nil, errors.Join(err, modules.ErrCreatingTrafficEventReader)
 	}
 	hookerParams := TrafficHookerParams{
-		ParentLogger:     logger,
-		TrafficObjs:      &trafficObjs,
-		MaxWorkerCount:   2,  // TODO: make this configurable,
-		MaxUpdateRetries: 10, // TODO: make this configurable
+		ParentLogger:      logger,
+		TrafficObjs:       &trafficObjs,
+		MaxWorkerCount:    2,  // TODO: make this configurable,
+		MaxUpdateRetries:  10, // TODO: make this configurable
+		EnableHostTraffic: params.EnableHostTraffic,
+		HostNetnsPath:     params.HostNetnsPath,
 	}
 	hooker, err := NewTrafficHooker(hookerParams)
 	if err != nil {

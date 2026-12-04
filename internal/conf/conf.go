@@ -201,12 +201,14 @@ func NewDebugServiceConfig() DebugServiceConfig {
 type GlobalConfig struct {
 	// the ip of the host that the agent is currently running on
 	Host string `env:"AGENT_HOST"`
-	// set `EnableHostTraffic` to true to enable watching on host devices. the current
-	// implementation still allocates memory for packets from/to host no matter what
+	// set `EnableHostTraffic` to true to enable watching on host devices
 	EnableHostTraffic bool `env:"ENABLE_HOST_TRAFFIC"`
-	// set `EnablePodTraffic` to true to enable watching on pods. the current
-	// implementation still allocates memory for packets from/to pod no matter what
-	EnablePodTraffic        bool `env:"ENABLE_POD_TRAFFIC"`
+	// set `EnablePodTraffic` to true to enable watching on pods
+	EnablePodTraffic bool `env:"ENABLE_POD_TRAFFIC"`
+	// HostNetnsPath is the path to the host network namespace. It is used when
+	// EnableHostTraffic is true. The default expects the host netns file to be
+	// mounted at /host/proc/1/ns/net. With hostPID: true, /proc/1/ns/net can be used.
+	HostNetnsPath           string `env:"HOST_NETNS_PATH"`
 	ClassifierConfig        `envPrefix:"CLS_"`
 	TrafficStoreConfig      `envPrefix:"TS_"`
 	DBConfig                `envPrefix:"DB_"`
@@ -226,6 +228,7 @@ func NewGlobalConfig() *GlobalConfig {
 		Host:                    "127.0.0.1",
 		EnableHostTraffic:       false,
 		EnablePodTraffic:        true,
+		HostNetnsPath:           "/host/proc/1/ns/net",
 		ClassifierConfig:        NewClassifierConfig(),
 		TrafficStoreConfig:      NewTrafficStoreConfig(),
 		DBConfig:                NewDBConfig(),

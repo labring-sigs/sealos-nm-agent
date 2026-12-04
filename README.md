@@ -139,6 +139,31 @@ deploy/daemonset_deploy.yaml
 deploy/cleanup_cronjob.yaml
 ```
 
+### Host traffic mode
+
+Host traffic collection is disabled by default (`ENABLE_HOST_TRAFFIC=false`). In that mode the agent runs in its pod network namespace and does not require `hostNetwork`.
+
+To enable host traffic, set `ENABLE_HOST_TRAFFIC=true`. The agent must then be able to reach the host network namespace. The provided manifests mount only the host network namespace file (`/proc/1/ns/net`) read-only at `/host/proc/1/ns/net` and set:
+
+```/dev/null/env.txt#L1-1
+HOST_NETNS_PATH=/host/proc/1/ns/net
+```
+
+The `host-netns` mount is read-only and unused when host traffic is disabled. It exposes only the host network namespace, not the rest of the host `/proc`.
+
+If you run the agent with `hostPID: true`, set `HOST_NETNS_PATH=/proc/1/ns/net` instead and remove the `host-netns` volume.
+
+### Required capabilities
+
+The provided manifests drop all capabilities and add back only what the agent needs:
+
+- `BPF`: load BPF programs and create maps
+- `NET_ADMIN`: manage tc qdiscs and filters
+- `SYS_ADMIN`: enter the target network namespaces with `setns(2)` (required for both host and pod traffic)
+- `SYS_RESOURCE`: raise `RLIMIT_MEMLOCK` on kernels older than 5.11
+
+No `hostNetwork` or `hostPID` is required.
+
 ## Image layout
 
 The main container image contains two binaries:
