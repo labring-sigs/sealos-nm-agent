@@ -143,13 +143,15 @@ deploy/cleanup_cronjob.yaml
 
 Host traffic collection is disabled by default (`ENABLE_HOST_TRAFFIC=false`). In that mode the agent runs in its pod network namespace and does not require `hostNetwork`.
 
-To enable host traffic, set `ENABLE_HOST_TRAFFIC=true`. The agent must then be able to reach the host network namespace. The provided manifests set `hostPID: true` and:
+To enable host traffic, set `ENABLE_HOST_TRAFFIC=true`. The agent must then be able to reach the host network namespace. The provided manifests do three things for that:
 
-```/dev/null/env.txt#L1-1
-HOST_NETNS_PATH=/proc/1/ns/net
-```
+1. `hostPID: true`, so `/proc/1` in the container is the host init process and `/proc/1/ns/net` names the host network namespace (`HOST_NETNS_PATH=/proc/1/ns/net`).
+2. The container runs with the AppArmor profile `unconfined`. The default containerd profile (`cri-containerd.apparmor.d`) denies ptrace read access toward unconfined peers, and opening `/proc/<pid>/ns/net` needs ptrace read access.
+3. `SYS_PTRACE` is granted. Even with the profile removed, an unprivileged capability set fails to open the namespace file.
 
-With `hostPID: true`, `/proc/1` in the container is the host init process, so `/proc/1/ns/net` names the host network namespace. A `hostPath` mount of that file is not an alternative: on containerd the container runtime fails to generate the container spec for the nsfs symlink (`failed to resolve symlink ... net:[...]`), and a bind-mounted `/proc/1/ns` directory rejects opens from the pod's PID namespace even with `SYS_PTRACE`. `hostPID` is harmless while host traffic is disabled; nothing reads `/proc/1` in that mode.
+Alternatives that do not work on containerd: a `hostPath` mount of `/proc/1/ns/net` (the runtime fails to generate the container spec for the nsfs symlink), a bind-mounted `/proc/1/ns` directory (the pod's PID namespace cannot open the files), and seccomp `Unconfined` alone. `privileged: true` also works but grants more than the three steps above.
+
+`hostPID`, the AppArmor annotation and `SYS_PTRACE` are only exercised while host traffic is enabled; with `ENABLE_HOST_TRAFFIC=false` nothing reads `/proc/1`.
 
 ### Required capabilities
 
@@ -159,8 +161,9 @@ The provided manifests drop all capabilities and add back only what the agent ne
 - `NET_ADMIN`: manage tc qdiscs and filters
 - `SYS_ADMIN`: enter the target network namespaces with `setns(2)` (required for both host and pod traffic)
 - `SYS_RESOURCE`: raise `RLIMIT_MEMLOCK` on kernels older than 5.11
+- `SYS_PTRACE`: open `/proc/1/ns/net` for host traffic collection (see above)
 
-No `hostNetwork` is required; `hostPID` is required only to reach the host network namespace for host traffic.
+No `hostNetwork` is required.
 
 ## Image layout
 
