@@ -141,19 +141,59 @@ deploy/cleanup_cronjob.yaml
 
 ### Host traffic mode
 
-Host traffic collection is disabled by default (`ENABLE_HOST_TRAFFIC=false`). In that mode the agent runs in its pod network namespace and does not require `hostNetwork`.
+Host traffic collection is disabled by default (`ENABLE_HOST_TRAFFIC=false`). In that mode the agent runs in its pod network namespace, and the provided manifests carry nothing host-specific: no `hostPID`, no extra volumes, no extra capabilities.
 
-To enable host traffic, set `ENABLE_HOST_TRAFFIC=true`. The agent must then be able to reach the host network namespace. The provided manifests do three things for that:
+To enable host traffic, set `ENABLE_HOST_TRAFFIC=true` and add the pieces below to the DaemonSet (a Helm chart renders them when its `hostTraffic.enabled` values flag is set). They give the agent access to the host network namespace without `hostNetwork`:
 
-1. `hostPID: true`, so `/proc/1` in the container is the host init process and `/proc/1/ns/net` names the host network namespace (`HOST_NETNS_PATH=/proc/1/ns/net`).
-2. The container runs with the AppArmor profile `unconfined`. The default containerd profile (`cri-containerd.apparmor.d`) denies ptrace read access toward unconfined peers, and opening `/proc/<pid>/ns/net` needs ptrace read access.
-3. `SYS_PTRACE` is granted. Even with the profile removed, an unprivileged capability set fails to open the namespace file.
+1. An init container bind-mounts the host netns file to a real file under `/run/netns`, the directory the agent already watches. Opening a bind-mounted nsfs file needs no privileges beyond the agent's own; the ptrace gate of the kernel only guards the procfs magic symlinks. The privileged step therefore stays in a container that runs once and exits.
+2. `HOST_NETNS_PATH=/run/netns/host-netns` (also the built-in default) tells the agent where that mount lives.
 
-Alternatives that do not work on containerd: a `hostPath` mount of `/proc/1/ns/net` (the runtime fails to generate the container spec for the nsfs symlink), a bind-mounted `/proc/1/ns` directory (the pod's PID namespace cannot open the files), and seccomp `Unconfined` alone. `privileged: true` also works but grants more than the three steps above.
+```yaml
+spec:
+  template:
+    metadata:
+      annotations:
+        # only the init container runs unconfined; the agent keeps the
+        # default containerd AppArmor profile
+        container.apparmor.security.beta.kubernetes.io/host-netns: unconfined
+    spec:
+      initContainers:
+      - name: host-netns
+        image: ubuntu:24.04 # needs nsenter/mountpoint from util-linux
+        command:
+        - sh
+        - -c
+        - |
+          nsenter --mount=/host/proc/1/ns/mnt -- sh -c '
+            mountpoint -q /run/netns/host-netns || {
+              touch /run/netns/host-netns
+              mount --bind /proc/1/ns/net /run/netns/host-netns
+            }
+          ' && echo "host netns bind mount ready"
+        securityContext:
+          capabilities:
+            add: [SYS_ADMIN, SYS_PTRACE]
+            drop: [ALL]
+        volumeMounts:
+        - name: host-proc
+          mountPath: /host/proc
+          readOnly: true
+      containers:
+      - name: sealos-nm-agent
+        env:
+        - name: HOST_NETNS_PATH
+          value: /run/netns/host-netns
+        # capabilities stay BPF, NET_ADMIN, SYS_ADMIN, SYS_RESOURCE
+      volumes:
+      - name: host-proc
+        hostPath:
+          path: /proc
+          type: Directory
+```
 
-`hostPID`, the AppArmor annotation and `SYS_PTRACE` are only exercised while host traffic is enabled; with `ENABLE_HOST_TRAFFIC=false` nothing reads `/proc/1`.
+Why the pieces look the way they do: a `hostPath` mount of `/proc/1/ns/net` does not work on containerd at all (the runtime fails to resolve the nsfs symlink while generating the container spec, [containerd#4285](https://github.com/containerd/containerd/issues/4285)). Entering the host mount namespace with `nsenter` and bind-mounting the file there turns it into a plain file that every container can open. The init container needs `SYS_PTRACE` and the `unconfined` profile because opening `/proc/1/ns/mnt` through the pod's procfs is ptrace-gated; `hostPID` is not needed since the host `/proc` arrives as a hostPath mount. The mount is idempotent and survives agent restarts; it pins the netns of host init, which never goes away, so no cleanup is required (a node reboot clears it, the next init run recreates it).
 
-Host traffic is collected by a legacy `clsact` tc filter on each host device. On kernels where a `tcx` program already occupies the device's egress hook — Cilium attaches `cil_to_netdev` that way — the kernel does not execute the legacy filter, so no host traffic is recorded. Verified on a Cilium 1.15 cluster (kernel 6.8): the filter attaches without error but its run count stays zero, while the same program on pod devices collects normally. Environments that attach host devices with legacy tc only are unaffected.
+Host traffic is collected by a legacy `clsact` tc filter on each host device. On kernels where a `tcx` program already occupies the device's egress hook — Cilium attaches `cil_to_netdev` that way — the kernel runs the tcx chain first, and once a tcx program returns a verdict the legacy filter never executes, so no host traffic is recorded. Verified on a Cilium 1.15 cluster (kernel 6.8): the filter attaches without error but its run count stays zero, while the same program on pod devices collects normally. Environments that attach host devices with legacy tc only are unaffected; collecting there would require attaching the host programs through tcx as well.
 
 ### Required capabilities
 
@@ -163,7 +203,8 @@ The provided manifests drop all capabilities and add back only what the agent ne
 - `NET_ADMIN`: manage tc qdiscs and filters
 - `SYS_ADMIN`: enter the target network namespaces with `setns(2)` (required for both host and pod traffic)
 - `SYS_RESOURCE`: raise `RLIMIT_MEMLOCK` on kernels older than 5.11
-- `SYS_PTRACE`: open `/proc/1/ns/net` for host traffic collection (see above)
+
+The optional init container from the host traffic section runs once with `SYS_ADMIN` and `SYS_PTRACE` and leaves the main container untouched.
 
 No `hostNetwork` is required.
 

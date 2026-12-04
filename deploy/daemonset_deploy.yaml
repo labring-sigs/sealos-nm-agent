@@ -122,11 +122,6 @@ spec:
         app.kubernetes.io/name: sealos-nm-agent
         app.kubernetes.io/part-of: sealos-nm
         k8s-app: sealos-nm-agent
-      annotations:
-        # The default containerd AppArmor profile denies ptrace read access
-        # toward unconfined peers, which blocks opening /proc/1/ns/net. Run
-        # unconfined so host traffic collection can enter the host netns.
-        container.apparmor.security.beta.kubernetes.io/sealos-nm-agent: unconfined
     spec:
       serviceAccountName: sealos-nm-agent-sa
       tolerations:
@@ -171,8 +166,6 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: status.hostIP
-            - name: HOST_NETNS_PATH
-              value: /proc/1/ns/net
           envFrom:
             - configMapRef:
                 name: agent-env
@@ -186,7 +179,6 @@ spec:
                 - NET_ADMIN    # manage tc qdiscs and filters via netlink
                 - SYS_ADMIN    # setns into the host/pod network namespaces
                 - SYS_RESOURCE # raise RLIMIT_MEMLOCK on kernels < 5.11
-                - SYS_PTRACE   # open /proc/1/ns/net for host traffic (see README)
               drop:
                 - ALL
           terminationMessagePath: /dev/termination-log
@@ -198,14 +190,6 @@ spec:
             - mountPath: /run/netns
               mountPropagation: HostToContainer
               name: net-namespaces
-      # hostPID exposes the host process namespace so /proc/1/ns/net names the
-      # host network namespace. A hostPath mount of that file does not work on
-      # containerd: the nsfs path is a symlink that the container runtime fails
-      # to resolve at container creation, and a bind-mounted /proc/1/ns rejects
-      # opens from the pod's PID namespace. Opening the file also needs ptrace
-      # read access, which the default containerd AppArmor profile denies, so
-      # the container runs unconfined (see README).
-      hostPID: true
       dnsPolicy: ClusterFirst
       volumes:
         - name: bpf-maps
