@@ -22,7 +22,7 @@ data:
   DB_ENABLED: "true" # If this option is set to false, the agent will not write any data into database. Use this only for debugging
   CNW_ENABLED: "true" # Toggle tracking cilium_host ips. This option should remain true if you don't know what you are doing
   DEBUG_ENABLED: "false" # Toggle pprof, dumping, etc. Use this only for debugging; otherwise this should remain false
-  ENABLE_HOST_TRAFFIC: "false" # Deprecated. This option should always remain false
+  ENABLE_HOST_TRAFFIC: "false" # Set to true to collect host traffic; requires the host-netns init container, see README "Host traffic mode"
 kind: ConfigMap
 metadata:
   name: <name-placeholder>

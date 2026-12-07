@@ -165,7 +165,7 @@ spec:
             - name: AGENT_HOST
               valueFrom:
                 fieldRef:
-                  fieldPath: status.podIP
+                  fieldPath: status.hostIP
           envFrom:
             - configMapRef:
                 name: agent-env
@@ -175,6 +175,11 @@ spec:
           securityContext:
             capabilities:
               add:
+                - BPF          # load BPF programs and maps
+                - NET_ADMIN    # manage tc qdiscs and filters via netlink
+                - SYS_ADMIN    # setns into the host/pod network namespaces
+                - SYS_RESOURCE # raise RLIMIT_MEMLOCK on kernels < 5.11
+              drop:
                 - ALL
           terminationMessagePath: /dev/termination-log
           terminationMessagePolicy: FallbackToLogsOnError
@@ -185,8 +190,7 @@ spec:
             - mountPath: /run/netns
               mountPropagation: HostToContainer
               name: net-namespaces
-      dnsPolicy: ClusterFirstWithHostNet
-      hostNetwork: true
+      dnsPolicy: ClusterFirst
       volumes:
         - name: bpf-maps
           hostPath:

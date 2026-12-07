@@ -34,6 +34,8 @@ type NetnsWatcher struct {
 	log.Logger
 	watcher              *fsnotify.Watcher
 	relevantNetnsPattern *regexp.Regexp
+	selfNetns            os.FileInfo
+	netnsBindMountPath   string
 	NetnsWatcherParams
 }
 
@@ -47,10 +49,19 @@ func NewNetnsWatcher(params NetnsWatcherParams) (*NetnsWatcher, error) {
 		return nil, err
 	}
 	re := regexp.MustCompile(params.NsPattern)
+	selfNetns, err := os.Stat("/proc/self/ns/net")
+	if err != nil {
+		if closeErr := watcher.Close(); closeErr != nil {
+			return nil, errors.Join(err, closeErr)
+		}
+		return nil, err
+	}
 	return &NetnsWatcher{
 		Logger:               logger,
 		watcher:              watcher,
 		relevantNetnsPattern: re,
+		selfNetns:            selfNetns,
+		netnsBindMountPath:   defaultBindMountPath,
 		NetnsWatcherParams:   params,
 	}, nil
 
@@ -67,7 +78,7 @@ func (w *NetnsWatcher) Start(ctx context.Context) error {
 }
 
 func (w *NetnsWatcher) initExistingNetNs() error {
-	files, err := os.ReadDir(defaultBindMountPath)
+	files, err := os.ReadDir(w.netnsBindMountPath)
 	if err != nil {
 		return err
 	}
@@ -107,7 +118,7 @@ func (w *NetnsWatcher) initExistingNetNs() error {
 }
 
 func (w *NetnsWatcher) watchInotifyEvent(ctx context.Context) error {
-	if err := w.watcher.Add(defaultBindMountPath); err != nil {
+	if err := w.watcher.Add(w.netnsBindMountPath); err != nil {
 		return err
 	}
 	wg := errgroup.Group{}
@@ -168,5 +179,15 @@ func (w *NetnsWatcher) Close() {
 }
 
 func (w *NetnsWatcher) isRelevantNetns(netNsName string) bool {
-	return w.relevantNetnsPattern.MatchString(netNsName)
+	if !w.relevantNetnsPattern.MatchString(netNsName) {
+		return false
+	}
+	target, err := os.Stat(filepath.Join(w.netnsBindMountPath, netNsName))
+	if err != nil {
+		// Let InitPod handle a missing netns (e.g. remove events) and clean up state.
+		return true
+	}
+	// Never hook the agent's own pod netns. Otherwise the agent's traffic to
+	// the API server or an external database would be accounted as pod traffic.
+	return !os.SameFile(w.selfNetns, target)
 }
