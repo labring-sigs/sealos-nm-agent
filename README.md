@@ -84,7 +84,7 @@ The cleanup application is designed to run separately from the agent.
 A Kubernetes `CronJob` manifest is provided at:
 
 ```/dev/null/path.txt#L1-1
-deploy/cleanup_cronjob.yaml
+deploy/manifests/cleanup_cronjob.yaml
 ```
 
 Use this when you are storing traffic in general collections.
@@ -158,8 +158,8 @@ CLS_GATEWAY_PODS: |-
 You can deploy `sealos-nm-agent` using:
 
 - **Sealos Cluster Image (recommended)**: `sealos run ghcr.io/labring-sigs/sealos-nm-agent-cluster:latest`
-- **Helm Chart**: `helm upgrade --install sealos-nm-agent ./charts/sealos-nm-agent -n sealos-system --create-namespace`
-- **Raw Kubernetes manifests** in `deploy/` (`sealos-system` namespace, image `ghcr.io/labring-sigs/sealos-nm-agent:latest`)
+- **Helm Chart**: `helm upgrade -i nm-agent ./deploy/charts/sealos-nm-agent -n sealos-system --create-namespace --set db.uri="<mongo-uri>"` (or `--set db.existingSecret=<secret-name>`)
+- **Raw Kubernetes manifests** in `deploy/manifests/` (`sealos-system` namespace, image `ghcr.io/labring-sigs/sealos-nm-agent:latest`)
 
 A typical Kubernetes deployment uses:
 
@@ -169,11 +169,11 @@ A typical Kubernetes deployment uses:
 The provided manifests are:
 
 ```/dev/null/path.txt#L1-5
-deploy/configmap_agent_env.yaml
-deploy/configmap_nm_agent_config.yaml
-deploy/secret_db.yaml.example
-deploy/daemonset_deploy.yaml
-deploy/cleanup_cronjob.yaml
+deploy/manifests/configmap_agent_env.yaml
+deploy/manifests/configmap_nm_agent_config.yaml
+deploy/manifests/secret_db.yaml.example
+deploy/manifests/daemonset_deploy.yaml
+deploy/manifests/cleanup_cronjob.yaml
 ```
 
 ### Host traffic mode

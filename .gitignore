@@ -1,5 +1,4 @@
 *.debug
 .rebuild_all
 *.env
-cluster_image/charts/
-cluster_image/registry/
+deploy/registry/

@@ -1,0 +1,10 @@
+FROM scratch
+
+COPY charts ./charts
+COPY registry ./registry
+COPY entrypoint.sh ./entrypoint.sh
+
+ENV DB_URI=""
+ENV DB_SECRET=""
+
+CMD ["bash entrypoint.sh"]

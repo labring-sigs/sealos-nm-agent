@@ -13,10 +13,9 @@
     "db": {
       "type": "object",
       "properties": {
-        "existingSecret": { "type": "string" },
-        "secretName": { "type": "string" },
         "uri": { "type": "string" },
-        "name": { "type": "string", "minLength": 1 }
+        "name": { "type": "string", "minLength": 1 },
+        "existingSecret": { "type": "string" }
       }
     },
     "sealosConfig": {
@@ -24,8 +23,7 @@
       "properties": {
         "createNmAgentConfig": { "type": "boolean" },
         "namespace": { "type": "string" },
-        "configMapName": { "type": "string" },
-        "mongoUri": { "type": "string" }
+        "configMapName": { "type": "string" }
       }
     },
     "agent": {

@@ -2,7 +2,7 @@
 set -euo pipefail
 
 NAMESPACE="${NAMESPACE:-sealos-system}"
-RELEASE_NAME="${RELEASE_NAME:-sealos-nm-agent}"
+RELEASE_NAME="${RELEASE_NAME:-nm-agent}"
 CHART_DIR="${CHART_DIR:-./charts/sealos-nm-agent}"
 SEALOS_TOOLS_PATH="${SEALOS_TOOLS_PATH:-/root/.sealos/cloud/scripts/tools.sh}"
 SEALOS_VALUES_DIR="${SEALOS_VALUES_DIR:-/root/.sealos/cloud/values/default}"
@@ -10,6 +10,7 @@ SEALOS_CONFIG_NAMESPACE="${SEALOS_CONFIG_NAMESPACE:-sealos-system}"
 
 DB_URI="${DB_URI:-}"
 MONGO_URI="${MONGO_URI:-}"
+DB_SECRET="${DB_SECRET:-}"
 DB_NAME="${DB_NAME:-sealos-networkmanager}"
 NODE_CIDR="${NODE_CIDR:-}"
 POD_CIDR="${POD_CIDR:-}"
@@ -82,7 +83,7 @@ if [ "$HAS_SEALOS_TOOLS" = "true" ]; then
   fi
 fi
 
-# Resolve DB_URI: explicit DB_URI > MONGO_URI > Sealos sealos-config ConfigMap.
+# Resolve DB configuration: explicit DB_SECRET or (DB_URI > MONGO_URI > Sealos sealos-config ConfigMap).
 explicit_db_uri=""
 if [ -n "$DB_URI" ]; then
   explicit_db_uri="$DB_URI"
@@ -91,12 +92,12 @@ elif [ -n "$MONGO_URI" ]; then
 fi
 
 resolved_db_uri="$explicit_db_uri"
-if [ -z "$resolved_db_uri" ]; then
+if [ -z "$resolved_db_uri" ] && [ -z "$DB_SECRET" ]; then
   resolved_db_uri="$(kubectl get configmap sealos-config -n "$SEALOS_CONFIG_NAMESPACE" -o jsonpath='{.data.databaseNmAgentMongodbURI}' 2>/dev/null || true)"
 fi
 
-if [ -z "$resolved_db_uri" ]; then
-  echo "Error: DB_URI is empty. Provide -e DB_URI=<uri> (or MONGO_URI), or ensure ConfigMap sealos-config in namespace $SEALOS_CONFIG_NAMESPACE defines data.databaseNmAgentMongodbURI." >&2
+if [ -z "$resolved_db_uri" ] && [ -z "$DB_SECRET" ]; then
+  echo "Error: both DB_URI (or MONGO_URI) and DB_SECRET are empty. Provide -e DB_URI=<uri> or -e DB_SECRET=<secret-name>, or ensure ConfigMap sealos-config in namespace $SEALOS_CONFIG_NAMESPACE defines data.databaseNmAgentMongodbURI." >&2
   exit 1
 fi
 
@@ -121,7 +122,7 @@ fi
 # Resolve NODE_CIDR: explicit NODE_CIDR > default route interface address.
 resolved_node_cidr="$NODE_CIDR"
 if [ -z "$resolved_node_cidr" ]; then
-  default_iface="$(ip route show default 2>/dev/null | grep -v cilium_host | head -n 1 | awk '{print $5}' || true)"
+  default_iface="$(ip route show default 2>/dev/null | grep -v cilium_host | head -n 1 | awk '{for (i = 1; i <= NF; i++) if ($i == "dev") {print $(i + 1); exit}}' || true)"
   if [ -n "$default_iface" ]; then
     resolved_node_cidr="$(ip -o addr show dev "$default_iface" scope global 2>/dev/null | awk '{print $4}' | head -n 1 || true)"
   fi
@@ -136,19 +137,27 @@ trap cleanup_tmp EXIT
 detected_values_file="$tmp_dir/detected-values.yaml"
 explicit_values_file="$tmp_dir/explicit-values.yaml"
 
-cat >"$detected_values_file" <<EOF
-db:
-  uri: $(yaml_quote "$resolved_db_uri")
-  name: $(yaml_quote "$DB_NAME")
-agent:
-  hostDevs: $(yaml_quote "$resolved_host_devs")
-  podCidrList: $(yaml_quote "$resolved_pod_cidr")
-  nodeCidrList: $(yaml_quote "$resolved_node_cidr")
-EOF
+{
+  echo "db:"
+  if [ -n "$DB_SECRET" ]; then
+    echo "  existingSecret: $(yaml_quote "$DB_SECRET")"
+  fi
+  if [ -n "$resolved_db_uri" ]; then
+    echo "  uri: $(yaml_quote "$resolved_db_uri")"
+  fi
+  echo "  name: $(yaml_quote "$DB_NAME")"
+  echo "agent:"
+  echo "  hostDevs: $(yaml_quote "$resolved_host_devs")"
+  echo "  podCidrList: $(yaml_quote "$resolved_pod_cidr")"
+  echo "  nodeCidrList: $(yaml_quote "$resolved_node_cidr")"
+} >"$detected_values_file"
 
 {
-  if [ -n "$explicit_db_uri" ] || [ "$DB_NAME" != "sealos-networkmanager" ]; then
+  if [ -n "$DB_SECRET" ] || [ -n "$explicit_db_uri" ] || [ "$DB_NAME" != "sealos-networkmanager" ]; then
     echo "db:"
+    if [ -n "$DB_SECRET" ]; then
+      echo "  existingSecret: $(yaml_quote "$DB_SECRET")"
+    fi
     if [ -n "$explicit_db_uri" ]; then
       echo "  uri: $(yaml_quote "$explicit_db_uri")"
     fi
@@ -180,14 +189,18 @@ EOF
 } >"$explicit_values_file"
 
 helm_args=(
-  upgrade --install "$RELEASE_NAME" "$CHART_DIR"
+  upgrade -i "$RELEASE_NAME" "$CHART_DIR"
   -n "$NAMESPACE"
   --create-namespace
   -f "$detected_values_file"
 )
 
 if [ "$HAS_SEALOS_TOOLS" = "true" ]; then
-  for overlay in "${SEALOS_VALUES_DIR}/sealos-nm-agent.yaml" "${SEALOS_VALUES_DIR}/sealos-nm-agent.yml"; do
+  for overlay in \
+    "${SEALOS_VALUES_DIR}/nm-agent.yaml" \
+    "${SEALOS_VALUES_DIR}/nm-agent.yml" \
+    "${SEALOS_VALUES_DIR}/sealos-nm-agent.yaml" \
+    "${SEALOS_VALUES_DIR}/sealos-nm-agent.yml"; do
     if [ -f "$overlay" ]; then
       helm_args+=(-f "$overlay")
     fi
@@ -202,5 +215,5 @@ if [ -n "$HELM_EXTRA_ARGS" ]; then
 fi
 
 echo "Installing/upgrading Helm release $RELEASE_NAME in namespace $NAMESPACE..."
-echo "Resolved config: HOST_DEVS=$resolved_host_devs POD_CIDR=$resolved_pod_cidr NODE_CIDR=${resolved_node_cidr:-<empty>} DB_NAME=$DB_NAME"
+echo "Resolved config: HOST_DEVS=$resolved_host_devs POD_CIDR=$resolved_pod_cidr NODE_CIDR=${resolved_node_cidr:-<empty>} DB_NAME=$DB_NAME DB_SECRET=${DB_SECRET:-<none>}"
 helm "${helm_args[@]}"

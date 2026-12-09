@@ -52,26 +52,25 @@ generate:
 
 .PHONY: helm-lint
 helm-lint:
-	$(HELM) lint charts/sealos-nm-agent
+	$(HELM) lint deploy/charts/sealos-nm-agent --set db.uri=mongodb://placeholder:27017
+	$(HELM) lint deploy/charts/sealos-nm-agent --set db.existingSecret=nm-db-conn-credential
 
 .PHONY: helm-template
 helm-template:
-	$(HELM) template sealos-nm-agent charts/sealos-nm-agent -n sealos-system
+	$(HELM) template sealos-nm-agent deploy/charts/sealos-nm-agent -n sealos-system --set db.uri=mongodb://placeholder:27017
 
 .PHONY: shellcheck
 shellcheck:
-	$(SHELLCHECK) cluster_image/entrypoint.sh
+	$(SHELLCHECK) deploy/entrypoint.sh hack/test-cluster-image.sh
 
 .PHONY: cluster-image-build
 cluster-image-build: helm-lint
-	rm -rf cluster_image/charts cluster_image/registry
-	mkdir -p cluster_image/charts
-	cp -R charts/sealos-nm-agent cluster_image/charts/sealos-nm-agent
+	rm -rf deploy/registry
 	scan_dir="$$(mktemp -d)" && trap 'rm -rf "$$scan_dir"' EXIT; \
 	mkdir -p "$$scan_dir/manifests"; \
-	$(HELM) template sealos-nm-agent cluster_image/charts/sealos-nm-agent -n sealos-system > "$$scan_dir/manifests/default.yaml"; \
-	$(SEALOS) registry save --registry-dir=cluster_image/registry --arch "$(ARCH)" "$$scan_dir"; \
-	$(SEALOS) --storage-driver vfs build --platform "linux/$(ARCH)" -t "$(CLUSTER_TAG)" -f cluster_image/Kubefile cluster_image
+	$(HELM) template sealos-nm-agent deploy/charts/sealos-nm-agent -n sealos-system --set db.uri=mongodb://placeholder:27017 > "$$scan_dir/manifests/default.yaml"; \
+	$(SEALOS) registry save --registry-dir=deploy/registry --arch "$(ARCH)" "$$scan_dir"; \
+	$(SEALOS) --storage-driver vfs build --platform "linux/$(ARCH)" -t "$(CLUSTER_TAG)" -f deploy/Kubefile deploy
 
 .PHONY: image-build
 image-build: generate

@@ -17,16 +17,14 @@ rbac:
   create: true
 
 db:
-  existingSecret: ""
-  secretName: nm-db-conn-credential
   uri: ""
   name: sealos-networkmanager
+  existingSecret: ""
 
 sealosConfig:
   createNmAgentConfig: true
   namespace: sealos-system
   configMapName: nm-agent-config
-  mongoUri: ""
 
 agent:
   envConfigMapName: agent-env

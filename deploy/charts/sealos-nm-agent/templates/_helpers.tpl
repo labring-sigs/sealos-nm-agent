@@ -67,10 +67,11 @@ Create the name of the service account to use
 Resolve DB credential Secret name
 */}}
 {{- define "sealos-nm-agent.dbSecretName" -}}
-{{- if .Values.db.existingSecret }}
-{{- .Values.db.existingSecret }}
+{{- $existing := .Values.db.existingSecret | default "" | trim -}}
+{{- if $existing }}
+{{- $existing }}
 {{- else }}
-{{- .Values.db.secretName | default "nm-db-conn-credential" }}
+{{- "nm-db-conn-credential" }}
 {{- end }}
 {{- end }}
 
