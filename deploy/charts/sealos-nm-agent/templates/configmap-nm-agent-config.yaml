@@ -1,10 +1,10 @@
 {{- $dbUri := .Values.db.uri | default "" | trim -}}
-{{- if and .Values.sealosConfig.createNmAgentConfig $dbUri }}
+{{- if $dbUri }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
-  name: {{ .Values.sealosConfig.configMapName | default "nm-agent-config" }}
-  namespace: {{ .Values.sealosConfig.namespace | default "sealos-system" }}
+  name: nm-agent-config
+  namespace: sealos-system
   labels:
     {{- include "sealos-nm-agent.labels" . | nindent 4 }}
 data:

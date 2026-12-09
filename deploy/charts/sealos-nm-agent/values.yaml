@@ -21,11 +21,6 @@ db:
   name: sealos-networkmanager
   existingSecret: ""
 
-sealosConfig:
-  createNmAgentConfig: true
-  namespace: sealos-system
-  configMapName: nm-agent-config
-
 agent:
   envConfigMapName: agent-env
   batchSize: "10000"

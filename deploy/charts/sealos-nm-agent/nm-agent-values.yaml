@@ -1,0 +1,33 @@
+# User-level persisted Helm values for sealos-nm-agent.
+# Copied on first install and preserved across upgrades.
+# Do NOT define dynamic cluster fields (db.uri, agent.hostDevs, agent.nodeCidrList, agent.podCidrList)
+# here so cluster auto-detection continues to work on upgrades.
+
+agent:
+  batchSize: "10000"
+  forceGeneralColl: false
+  dbExpireAfter: 36h
+  debugEnabled: false
+  # Optional YAML/JSON array string or structured list for CLS_GATEWAY_PODS.
+  # Leave empty to keep built-in defaults (higress-gateway and devbox sshgate).
+  gatewayPods: ""
+
+daemonset:
+  resources:
+    limits:
+      cpu: 2000m
+      memory: 512Mi
+    requests:
+      cpu: 250m
+      memory: 64Mi
+
+cleanup:
+  enabled: true
+  schedule: "0 * * * *"
+  resources:
+    limits:
+      cpu: 500m
+      memory: 256Mi
+    requests:
+      cpu: 100m
+      memory: 64Mi

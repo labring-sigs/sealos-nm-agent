@@ -7,6 +7,7 @@ CHART_DIR="${CHART_DIR:-./charts/sealos-nm-agent}"
 SEALOS_TOOLS_PATH="${SEALOS_TOOLS_PATH:-/root/.sealos/cloud/scripts/tools.sh}"
 SEALOS_VALUES_DIR="${SEALOS_VALUES_DIR:-/root/.sealos/cloud/values/default}"
 SEALOS_CONFIG_NAMESPACE="${SEALOS_CONFIG_NAMESPACE:-sealos-system}"
+USER_VALUES_FILE="${USER_VALUES_FILE:-}"
 
 DB_URI="${DB_URI:-}"
 MONGO_URI="${MONGO_URI:-}"
@@ -63,6 +64,25 @@ normalize_bool() {
       exit 1
       ;;
   esac
+}
+
+resolve_writable_user_values_file() {
+  local primary_file="${SEALOS_VALUES_DIR}/sealos-nm-agent/nm-agent-values.yaml"
+  local fallback_file="${HOME:-/tmp}/.sealos/sealos-nm-agent/nm-agent-values.yaml"
+
+  if [ -f "$primary_file" ]; then
+    printf '%s' "$primary_file"
+    return 0
+  fi
+
+  local primary_dir
+  primary_dir="$(dirname "$primary_file")"
+  if mkdir -p "$primary_dir" 2>/dev/null && [ -w "$primary_dir" ]; then
+    printf '%s' "$primary_file"
+    return 0
+  fi
+
+  printf '%s' "$fallback_file"
 }
 
 # Check Cilium eBPF / ringbuf prerequisites on Sealos environments unless overridden.
@@ -194,6 +214,28 @@ helm_args=(
   --create-namespace
   -f "$detected_values_file"
 )
+
+if [ -z "$USER_VALUES_FILE" ] && [ "$HAS_SEALOS_TOOLS" = "true" ] && declare -F helm_default_values >/dev/null 2>&1; then
+  helm_default_output="$(helm_default_values sealos-nm-agent nm-agent-values.yaml "${CHART_DIR}/nm-agent-values.yaml")"
+  if [ -n "$helm_default_output" ]; then
+    IFS=$' \t\n' read -r -d '' -a default_values_args < <(printf '%s\0' "$helm_default_output") || true
+    helm_args+=("${default_values_args[@]}")
+    echo "Using Sealos default values: $helm_default_output"
+  fi
+else
+  user_values_file="$USER_VALUES_FILE"
+  if [ -z "$user_values_file" ]; then
+    user_values_file="$(resolve_writable_user_values_file)"
+  fi
+  if [ ! -f "$user_values_file" ]; then
+    mkdir -p "$(dirname "$user_values_file")"
+    cp "${CHART_DIR}/nm-agent-values.yaml" "$user_values_file"
+    echo "Initialized persisted user values at $user_values_file"
+  else
+    echo "Using existing persisted user values at $user_values_file"
+  fi
+  helm_args+=(-f "$user_values_file")
+fi
 
 if [ "$HAS_SEALOS_TOOLS" = "true" ]; then
   for overlay in \

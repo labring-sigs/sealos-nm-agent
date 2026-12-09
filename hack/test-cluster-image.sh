@@ -8,6 +8,7 @@ ENTRYPOINT="$ROOT_DIR/deploy/entrypoint.sh"
 
 TMP_ROOT="$(mktemp -d)"
 cleanup() {
+  chmod -R u+w "$TMP_ROOT" 2>/dev/null || true
   rm -rf "$TMP_ROOT"
 }
 trap cleanup EXIT
@@ -27,6 +28,16 @@ assert_not_contains() {
   local needle="$2"
   if grep -Fq -- "$needle" "$haystack_file"; then
     echo "Assertion failed: did not expect '$needle' in $haystack_file" >&2
+    cat "$haystack_file" >&2
+    exit 1
+  fi
+}
+
+assert_regex() {
+  local haystack_file="$1"
+  local pattern="$2"
+  if ! grep -Eq -- "$pattern" "$haystack_file"; then
+    echo "Assertion failed: expected regex '$pattern' in $haystack_file" >&2
     cat "$haystack_file" >&2
     exit 1
   fi
@@ -92,12 +103,17 @@ assert_not_contains "$existing_secret_out" "kind: CronJob"
 assert_not_contains "$existing_secret_out" "kind: Secret"
 assert_not_contains "$existing_secret_out" "name: nm-agent-config"
 
-no_nm_cfg_out="$TMP_ROOT/helm-no-nm-agent-config.yaml"
-helm template sealos-nm-agent "$CHART_DIR" -n sealos-system \
+# nm-agent-config always renders in namespace sealos-system when db.uri is set, even if release namespace differs.
+custom_ns_uri_out="$TMP_ROOT/helm-custom-ns-uri.yaml"
+helm template sealos-nm-agent "$CHART_DIR" -n custom-ns \
   --set db.uri="mongodb://user:pass@mongo:27017/?authSource=admin" \
-  --set sealosConfig.createNmAgentConfig=false > "$no_nm_cfg_out"
-assert_contains "$no_nm_cfg_out" "kind: Secret"
-assert_not_contains "$no_nm_cfg_out" "name: nm-agent-config"
+  -f "$CHART_DIR/nm-agent-values.yaml" > "$custom_ns_uri_out"
+assert_contains "$custom_ns_uri_out" "name: nm-agent-config"
+assert_contains "$custom_ns_uri_out" "namespace: sealos-system"
+assert_contains "$custom_ns_uri_out" "namespace: custom-ns"
+assert_contains "$custom_ns_uri_out" "MONGO_URI: \"mongodb://user:pass@mongo:27017/?authSource=admin\""
+assert_contains "$custom_ns_uri_out" "HDW_HOST_DEVS: \"eth0\""
+assert_contains "$custom_ns_uri_out" "CLS_POD_CIDR_LIST: \"10.0.0.0/10\""
 
 gw_values="$TMP_ROOT/gateway-values.yaml"
 cat > "$gw_values" <<'EOF'
@@ -199,7 +215,7 @@ EOF
 REAL_HELM="$(command -v helm)"
 export REAL_HELM
 
-# Case A: Non-Sealos K8s cluster with explicit DB_URI and fallback defaults + ip detection
+# Case A: Non-Sealos K8s cluster with explicit DB_URI, fallback defaults, ip detection, and user values persistence/upgrade
 case_a="$TMP_ROOT/case_a"
 setup_mock_env "$case_a"
 PATH="$case_a/bin:$PATH" \
@@ -210,11 +226,44 @@ PATH="$case_a/bin:$PATH" \
   DB_URI="mongodb://user:pass@10.0.0.2:27017/?authSource=admin" \
   bash "$ENTRYPOINT"
 assert_contains "$case_a/calls.log" "HELM_ARGS:upgrade -i nm-agent ${CHART_DIR} -n sealos-system --create-namespace"
+assert_regex "$case_a/calls.log" "-f [^ ]*/detected-values\.yaml -f ${case_a}/sealos/values/sealos-nm-agent/nm-agent-values\.yaml -f [^ ]*/explicit-values\.yaml"
 assert_contains "$case_a/rendered.yaml" "HDW_HOST_DEVS: \"eth0\""
 assert_contains "$case_a/rendered.yaml" "CLS_POD_CIDR_LIST: \"10.0.0.0/10\""
 assert_contains "$case_a/rendered.yaml" "CLS_NODE_CIDR_LIST: \"10.10.0.15/24\""
 assert_contains "$case_a/rendered.yaml" "MONGO_URI: \"mongodb://user:pass@10.0.0.2:27017/?authSource=admin\""
 assert_contains "$case_a/rendered.yaml" "kind: Secret"
+assert_contains "$case_a/sealos/values/sealos-nm-agent/nm-agent-values.yaml" "batchSize: \"10000\""
+
+# Simulated upgrade on Case A: user edits to persisted nm-agent-values.yaml must be preserved and applied
+sed 's/batchSize: "10000"/batchSize: "33333"/; s/debugEnabled: false/debugEnabled: true/' \
+  "$case_a/sealos/values/sealos-nm-agent/nm-agent-values.yaml" > "$case_a/edited-values.yaml"
+printf '\n# user-retained-edit\n' >> "$case_a/edited-values.yaml"
+mv "$case_a/edited-values.yaml" "$case_a/sealos/values/sealos-nm-agent/nm-agent-values.yaml"
+
+PATH="$case_a/bin:$PATH" \
+  MOCK_LOG="$case_a/calls_upgrade.log" \
+  MOCK_RENDERED="$case_a/rendered_upgrade.yaml" \
+  SEALOS_TOOLS_PATH="$case_a/sealos/scripts/nonexistent.sh" \
+  SEALOS_VALUES_DIR="$case_a/sealos/values" \
+  DB_URI="mongodb://user:pass@10.0.0.2:27017/?authSource=admin" \
+  bash "$ENTRYPOINT"
+assert_contains "$case_a/sealos/values/sealos-nm-agent/nm-agent-values.yaml" "# user-retained-edit"
+assert_contains "$case_a/sealos/values/sealos-nm-agent/nm-agent-values.yaml" "batchSize: \"33333\""
+assert_regex "$case_a/calls_upgrade.log" "-f [^ ]*/detected-values\.yaml -f ${case_a}/sealos/values/sealos-nm-agent/nm-agent-values\.yaml -f [^ ]*/explicit-values\.yaml"
+assert_contains "$case_a/rendered_upgrade.yaml" "TS_BATCH_SIZE: \"33333\""
+assert_contains "$case_a/rendered_upgrade.yaml" "DEBUG_ENABLED: \"true\""
+assert_contains "$case_a/rendered_upgrade.yaml" "CLS_NODE_CIDR_LIST: \"10.10.0.15/24\""
+
+# Explicit -e ENV still wins over persisted nm-agent-values.yaml
+PATH="$case_a/bin:$PATH" \
+  MOCK_LOG="$case_a/calls_override.log" \
+  MOCK_RENDERED="$case_a/rendered_override.yaml" \
+  SEALOS_TOOLS_PATH="$case_a/sealos/scripts/nonexistent.sh" \
+  SEALOS_VALUES_DIR="$case_a/sealos/values" \
+  DB_URI="mongodb://user:pass@10.0.0.2:27017/?authSource=admin" \
+  TS_BATCH_SIZE="77777" \
+  bash "$ENTRYPOINT"
+assert_contains "$case_a/rendered_override.yaml" "TS_BATCH_SIZE: \"77777\""
 
 # Case B: Sealos cluster auto-detection + custom values overlay
 case_b="$TMP_ROOT/case_b"
@@ -338,5 +387,104 @@ if PATH="$case_f/bin:$PATH" \
   exit 1
 fi
 assert_contains "$case_f/err.log" "both DB_URI (or MONGO_URI) and DB_SECRET are empty"
+
+# Case G: Read-only primary SEALOS_VALUES_DIR falls back to $HOME/.sealos/sealos-nm-agent/nm-agent-values.yaml, and explicit USER_VALUES_FILE works
+case_g="$TMP_ROOT/case_g"
+setup_mock_env "$case_g"
+mkdir -p "$case_g/ro_values" "$case_g/home"
+chmod 555 "$case_g/ro_values"
+HOME="$case_g/home" \
+  PATH="$case_g/bin:$PATH" \
+  MOCK_LOG="$case_g/calls_fallback.log" \
+  MOCK_RENDERED="$case_g/rendered_fallback.yaml" \
+  SEALOS_TOOLS_PATH="$case_g/sealos/scripts/nonexistent.sh" \
+  SEALOS_VALUES_DIR="$case_g/ro_values" \
+  DB_URI="mongodb://user:pass@10.0.0.2:27017" \
+  bash "$ENTRYPOINT"
+assert_regex "$case_g/calls_fallback.log" "-f [^ ]*/detected-values\.yaml -f ${case_g}/home/\.sealos/sealos-nm-agent/nm-agent-values\.yaml -f [^ ]*/explicit-values\.yaml"
+assert_contains "$case_g/home/.sealos/sealos-nm-agent/nm-agent-values.yaml" "batchSize: \"10000\""
+
+custom_user_values="$case_g/custom/my-values.yaml"
+PATH="$case_g/bin:$PATH" \
+  MOCK_LOG="$case_g/calls_custom1.log" \
+  MOCK_RENDERED="$case_g/rendered_custom1.yaml" \
+  SEALOS_TOOLS_PATH="$case_g/sealos/scripts/nonexistent.sh" \
+  SEALOS_VALUES_DIR="$case_g/sealos/values" \
+  USER_VALUES_FILE="$custom_user_values" \
+  DB_URI="mongodb://user:pass@10.0.0.2:27017" \
+  bash "$ENTRYPOINT"
+assert_contains "$custom_user_values" "batchSize: \"10000\""
+sed 's/schedule: "0 \* \* \* \*"/schedule: "*\/15 * * * *"/' "$custom_user_values" > "$case_g/custom-edited.yaml"
+mv "$case_g/custom-edited.yaml" "$custom_user_values"
+
+PATH="$case_g/bin:$PATH" \
+  MOCK_LOG="$case_g/calls_custom2.log" \
+  MOCK_RENDERED="$case_g/rendered_custom2.yaml" \
+  SEALOS_TOOLS_PATH="$case_g/sealos/scripts/nonexistent.sh" \
+  SEALOS_VALUES_DIR="$case_g/sealos/values" \
+  USER_VALUES_FILE="$custom_user_values" \
+  DB_URI="mongodb://user:pass@10.0.0.2:27017" \
+  bash "$ENTRYPOINT"
+assert_contains "$custom_user_values" "schedule: \"*/15 * * * *\""
+assert_contains "$case_g/rendered_custom2.yaml" "schedule: \"*/15 * * * *\""
+
+# Case H: Sealos tools.sh with helm_default_values persists on first install, preserves edits on upgrade, and layers before explicit ENV
+case_h="$TMP_ROOT/case_h"
+setup_mock_env "$case_h"
+cat > "$case_h/sealos/scripts/tools.sh" <<'EOF'
+read_yaml_file_path() {
+  case "$1" in
+    .global.network.cilium.ebpf) echo "true" ;;
+    .global.network.cilium.ringbuf) echo "true" ;;
+    .global.network.cilium.interface) echo "eth0" ;;
+    .global.cluster.podCIDR) echo "10.0.0.0/10" ;;
+    *) echo "" ;;
+  esac
+}
+helm_default_values() {
+  local app="$1"
+  local filename="$2"
+  local src="$3"
+  local dst="${SEALOS_VALUES_DIR}/${app}/${filename}"
+  if [ ! -f "$dst" ]; then
+    mkdir -p "$(dirname "$dst")"
+    cp "$src" "$dst"
+  fi
+  printf -- '-f %s\n' "$dst"
+}
+EOF
+PATH="$case_h/bin:$PATH" \
+  MOCK_LOG="$case_h/calls1.log" \
+  MOCK_RENDERED="$case_h/rendered1.yaml" \
+  MOCK_SEALOS_CONFIG_DB_URI="mongodb://sealos:secret@mongo.sealos-system.svc:27017" \
+  SEALOS_TOOLS_PATH="$case_h/sealos/scripts/tools.sh" \
+  SEALOS_VALUES_DIR="$case_h/sealos/values" \
+  bash "$ENTRYPOINT"
+assert_contains "$case_h/sealos/values/sealos-nm-agent/nm-agent-values.yaml" "batchSize: \"10000\""
+assert_regex "$case_h/calls1.log" "-f [^ ]*/detected-values\.yaml -f ${case_h}/sealos/values/sealos-nm-agent/nm-agent-values\.yaml -f [^ ]*/explicit-values\.yaml"
+
+sed 's/batchSize: "10000"/batchSize: "44444"/' "$case_h/sealos/values/sealos-nm-agent/nm-agent-values.yaml" > "$case_h/edited-h.yaml"
+printf '\n# sealos-user-edit\n' >> "$case_h/edited-h.yaml"
+mv "$case_h/edited-h.yaml" "$case_h/sealos/values/sealos-nm-agent/nm-agent-values.yaml"
+
+PATH="$case_h/bin:$PATH" \
+  MOCK_LOG="$case_h/calls2.log" \
+  MOCK_RENDERED="$case_h/rendered2.yaml" \
+  MOCK_SEALOS_CONFIG_DB_URI="mongodb://sealos:secret@mongo.sealos-system.svc:27017" \
+  SEALOS_TOOLS_PATH="$case_h/sealos/scripts/tools.sh" \
+  SEALOS_VALUES_DIR="$case_h/sealos/values" \
+  bash "$ENTRYPOINT"
+assert_contains "$case_h/sealos/values/sealos-nm-agent/nm-agent-values.yaml" "# sealos-user-edit"
+assert_contains "$case_h/rendered2.yaml" "TS_BATCH_SIZE: \"44444\""
+
+PATH="$case_h/bin:$PATH" \
+  MOCK_LOG="$case_h/calls3.log" \
+  MOCK_RENDERED="$case_h/rendered3.yaml" \
+  MOCK_SEALOS_CONFIG_DB_URI="mongodb://sealos:secret@mongo.sealos-system.svc:27017" \
+  SEALOS_TOOLS_PATH="$case_h/sealos/scripts/tools.sh" \
+  SEALOS_VALUES_DIR="$case_h/sealos/values" \
+  TS_BATCH_SIZE="88888" \
+  bash "$ENTRYPOINT"
+assert_contains "$case_h/rendered3.yaml" "TS_BATCH_SIZE: \"88888\""
 
 echo "ALL_TESTS_PASSED"

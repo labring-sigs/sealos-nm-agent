@@ -83,10 +83,19 @@ kubectl logs -n sealos-system -l app.kubernetes.io/instance=nm-agent --tail=50
 | `DEBUG_ENABLED` | `false` | 是否开启调试与 pprof 服务 |
 | `CLEANUP_ENABLED` | `true` | 是否部署清理 `CronJob` |
 | `FORCE_INSTALL` | `false` | 在 Sealos 集群中当 Cilium `ebpf`/`ringbuf` 为 `false` 时，默认跳过并清理旧 Release；设为 `true` 可强制安装 |
+| `USER_VALUES_FILE` | 自动解析（见下方持久化说明） | 显式指定用户级持久化 values 文件路径（覆盖默认的 `/root/.sealos/cloud/values/default/sealos-nm-agent/nm-agent-values.yaml`） |
 | `HELM_EXTRA_ARGS` | 空 | 追加传递给 `helm upgrade -i` 的额外参数 |
 
+### 5. 用户级 Values 持久化与升级保留（`nm-agent-values.yaml`）
+
+为了在后续执行 `sealos run` 升级时保留用户自定义调优参数（如 `agent.batchSize`、`agent.forceGeneralColl`、`agent.dbExpireAfter`、`agent.debugEnabled`、`agent.gatewayPods`、`daemonset.resources`、`cleanup` 等），Chart 内置了模板 [deploy/charts/sealos-nm-agent/nm-agent-values.yaml](../deploy/charts/sealos-nm-agent/nm-agent-values.yaml)（不包含 `db.uri`、`agent.hostDevs`、`agent.nodeCidrList`、`agent.podCidrList` 等动态探测字段，以免覆盖集群自动探测结果）：
+
+- **Sealos 集群（`tools.sh` 提供 `helm_default_values` 且未设置 `USER_VALUES_FILE`）**：`deploy/entrypoint.sh` 自动调用 `helm_default_values sealos-nm-agent nm-agent-values.yaml ./charts/sealos-nm-agent/nm-agent-values.yaml`，首次部署将其落盘到 `/root/.sealos/cloud/values/default/sealos-nm-agent/nm-agent-values.yaml`，后续升级保留已有修改并自动传入 `-f`。
+- **通用 Kubernetes 集群（或设置了 `USER_VALUES_FILE` / 无 `helm_default_values`）**：优先使用 `${USER_VALUES_FILE:-/root/.sealos/cloud/values/default/sealos-nm-agent/nm-agent-values.yaml}`；若默认路径不可写或无法创建，则自动回退到 `${HOME}/.sealos/sealos-nm-agent/nm-agent-values.yaml`。文件不存在时自动创建并拷贝默认模板；文件已存在时**绝不覆盖**，直接传入 `-f`。
+- **Values 叠加优先级（从低到高）**：`Chart values.yaml` -> 自动探测 `detected-values.yaml` -> 持久化用户级 `nm-agent-values.yaml`（及 `/root/.sealos/cloud/values/default/` 下的 Sealos 覆盖文件） -> 本次 `-e` 显式环境变量 `explicit-values.yaml`。
+
 > [!NOTE]
-> 在 Sealos 环境下，若 `/root/.sealos/cloud/values/default/nm-agent.yaml`（或 `.yml` / `sealos-nm-agent.yaml` / `.yml`）存在，安装脚本会自动将其作为自定义覆盖层加载；通过 `-e` 传入的参数仍保持最高优先级。
+> 在 Sealos 环境下，若 `/root/.sealos/cloud/values/default/nm-agent.yaml`（或 `.yml` / `sealos-nm-agent.yaml` / `.yml`）存在，安装脚本也会自动将其作为额外覆盖层加载；通过 `-e` 传入的参数始终保持最高优先级。
 
 ## 二、使用 Helm Chart 部署
 
@@ -113,7 +122,7 @@ helm upgrade -i nm-agent ./deploy/charts/sealos-nm-agent \
 
 - `db.uri` / `db.existingSecret`（二选一必填）：未设置 `db.existingSecret` 时，`db.uri` 不能为空并自动生成 `Secret/nm-db-conn-credential`；设置 `db.existingSecret` 时直接复用已有 Secret（需包含 `db_uri`、`db_name` 键），不再渲染 `Secret`。
 - `db.name`（默认 `sealos-networkmanager`）：写入新生成 Secret 的默认数据库名称。
-- `sealosConfig.createNmAgentConfig`（默认 `true`）：当 `db.uri` 非空且此项为 `true` 时，在 `sealosConfig.namespace`（默认 `sealos-system`）创建 `ConfigMap/nm-agent-config`（含 `MONGO_URI`）。
+- `ConfigMap/nm-agent-config`：当 `db.uri` 非空时自动在 `sealos-system` 命名空间创建（包含 `MONGO_URI`），无需额外开关；使用 `db.existingSecret` 且 `db.uri` 为空时不渲染。
 - `agent.enableHostTraffic`（默认 `false`）：控制 `ConfigMap/agent-env` 中的 `ENABLE_HOST_TRAFFIC` 键值（严格按原 `DaemonSet` 逻辑，不额外注入 `initContainer`）。
 - `cleanup.enabled`（默认 `true`）：控制是否渲染清理 `CronJob`。
 

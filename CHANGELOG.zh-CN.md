@@ -8,8 +8,8 @@
 
 ### feat / 新增功能
 
-- **helm**：新增 `deploy/charts/sealos-nm-agent/` Helm Chart，支持 `ConfigMap/agent-env` checksum 滚动更新（`ENABLE_HOST_TRAFFIC` 通过 `agent.enableHostTraffic` 控制，默认 `"false"`）、数据库凭证二选一必填校验（通过 `db.uri` 生成 `Secret/nm-db-conn-credential` 或通过 `db.existingSecret` 复用已有 Secret，二者皆空时中止渲染）、`ConfigMap/nm-agent-config`（`sealosConfig.createNmAgentConfig` 且 `db.uri` 非空时创建）以及清理 `CronJob`。
-- **cluster-image**：新增 `deploy/Kubefile`（精简保留 `DB_URI`/`DB_SECRET` 环境变量入口）与 `deploy/entrypoint.sh`，支持按“显式 ENV > Sealos 自动探测 > 默认值”解析参数、Cilium eBPF/ringbuf 检查与 `FORCE_INSTALL` 覆盖、Sealos Cloud 自定义 values 叠加以及幂等执行 `helm upgrade -i nm-agent -n sealos-system --create-namespace`。
+- **helm**：新增 `deploy/charts/sealos-nm-agent/` Helm Chart，支持 `ConfigMap/agent-env` checksum 滚动更新（`ENABLE_HOST_TRAFFIC` 通过 `agent.enableHostTraffic` 控制，默认 `"false"`）、数据库凭证二选一必填校验（通过 `db.uri` 生成 `Secret/nm-db-conn-credential` 或通过 `db.existingSecret` 复用已有 Secret，二者皆空时中止渲染）、`db.uri` 非空时固定渲染 `sealos-system/nm-agent-config`（`MONGO_URI`）、用户级默认模板 `nm-agent-values.yaml` 以及清理 `CronJob`。
+- **cluster-image**：新增 `deploy/Kubefile`（精简保留 `DB_URI`/`DB_SECRET` 环境变量入口）与 `deploy/entrypoint.sh`，支持按“显式 ENV > 持久化 `nm-agent-values.yaml` / Sealos 覆盖层 > Sealos 自动探测 > 默认值”叠加配置、用户级 `nm-agent-values.yaml` 首次落盘与升级保留（Sealos 环境调用 `helm_default_values`，非 Sealos 或不可写时回退至 `$HOME/.sealos/sealos-nm-agent/nm-agent-values.yaml`）、Cilium eBPF/ringbuf 检查与 `FORCE_INSTALL` 覆盖以及幂等执行 `helm upgrade -i nm-agent -n sealos-system --create-namespace`。
 - **ci**：新增 `.github/workflows/cluster-image-publish.yml` 流水线，支持 PR 校验（Helm/ShellCheck/入口脚本单测与基于 `deploy/` 上下文的多架构本地构建而不推送）及在 `main`、`v*` 标签与 `workflow_dispatch` 时构建并推送多架构（`linux/amd64`、`linux/arm64`）集群镜像至 `ghcr.io/labring-sigs/sealos-nm-agent-cluster`。
 - **docs**：新增中文使用文档（`docs/cluster-image.zh-CN.md`）、测试计划与报告（`docs/testing/cluster-image.md`），并在 `README.md` 中补充集群镜像、Helm 与清单部署入口。
 

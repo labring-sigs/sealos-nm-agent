@@ -157,7 +157,7 @@ CLS_GATEWAY_PODS: |-
 
 You can deploy `sealos-nm-agent` using:
 
-- **Sealos Cluster Image (recommended)**: `sealos run ghcr.io/labring-sigs/sealos-nm-agent-cluster:latest`
+- **Sealos Cluster Image (recommended)**: `sealos run ghcr.io/labring-sigs/sealos-nm-agent-cluster:latest` (persists user-tunable settings to `/root/.sealos/cloud/values/default/sealos-nm-agent/nm-agent-values.yaml`, or `$HOME/.sealos/sealos-nm-agent/nm-agent-values.yaml` when non-writable, so edits survive upgrades; see [docs/cluster-image.zh-CN.md](docs/cluster-image.zh-CN.md))
 - **Helm Chart**: `helm upgrade -i nm-agent ./deploy/charts/sealos-nm-agent -n sealos-system --create-namespace --set db.uri="<mongo-uri>"` (or `--set db.existingSecret=<secret-name>`)
 - **Raw Kubernetes manifests** in `deploy/manifests/` (`sealos-system` namespace, image `ghcr.io/labring-sigs/sealos-nm-agent:latest`)
 

@@ -18,14 +18,6 @@
         "existingSecret": { "type": "string" }
       }
     },
-    "sealosConfig": {
-      "type": "object",
-      "properties": {
-        "createNmAgentConfig": { "type": "boolean" },
-        "namespace": { "type": "string" },
-        "configMapName": { "type": "string" }
-      }
-    },
     "agent": {
       "type": "object",
       "properties": {
