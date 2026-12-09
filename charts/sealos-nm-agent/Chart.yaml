@@ -1,0 +1,15 @@
+apiVersion: v2
+name: sealos-nm-agent
+description: eBPF-based network traffic accounting agent and cleanup CronJob for Kubernetes and Sealos
+type: application
+version: 0.1.4
+appVersion: "v0.1.4"
+home: https://github.com/labring-sigs/sealos-nm-agent
+sources:
+  - https://github.com/labring-sigs/sealos-nm-agent
+keywords:
+  - ebpf
+  - cilium
+  - network
+  - traffic
+  - sealos

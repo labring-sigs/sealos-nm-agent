@@ -1,0 +1,23 @@
+FROM scratch
+
+COPY charts ./charts
+COPY registry ./registry
+COPY entrypoint.sh ./entrypoint.sh
+
+ENV NAMESPACE="sealos-system"
+ENV RELEASE_NAME="sealos-nm-agent"
+ENV DB_URI=""
+ENV DB_NAME="sealos-networkmanager"
+ENV NODE_CIDR=""
+ENV POD_CIDR=""
+ENV HOST_DEVS=""
+ENV ENABLE_HOST_TRAFFIC=""
+ENV TS_BATCH_SIZE=""
+ENV TS_FORCE_GENERAL_COLL=""
+ENV TS_DB_EXPIRE_AFTER=""
+ENV DEBUG_ENABLED=""
+ENV CLEANUP_ENABLED=""
+ENV FORCE_INSTALL=""
+ENV HELM_EXTRA_ARGS=""
+
+CMD ["bash entrypoint.sh"]

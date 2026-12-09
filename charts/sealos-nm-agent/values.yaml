@@ -1,0 +1,105 @@
+namespace:
+  create: false
+
+nameOverride: ""
+fullnameOverride: ""
+
+image:
+  repository: ghcr.io/labring-sigs/sealos-nm-agent
+  tag: latest
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+
+rbac:
+  create: true
+
+db:
+  existingSecret: ""
+  secretName: nm-db-conn-credential
+  uri: ""
+  name: sealos-networkmanager
+
+sealosConfig:
+  createNmAgentConfig: true
+  namespace: sealos-system
+  configMapName: nm-agent-config
+  mongoUri: ""
+
+agent:
+  envConfigMapName: agent-env
+  batchSize: "10000"
+  forceGeneralColl: false
+  dbExpireAfter: 36h
+  dbEnabled: true
+  cnwEnabled: true
+  debugEnabled: false
+  hostDevs:
+    - eth0
+  nodeCidrList: ""
+  podCidrList: "10.0.0.0/10"
+  # Optional YAML/JSON array string or structured list for CLS_GATEWAY_PODS.
+  # Leave empty to keep built-in defaults (higress-gateway and devbox sshgate).
+  gatewayPods: ""
+  extraEnv: {}
+
+hostTraffic:
+  enabled: false
+  hostNetnsPath: /run/netns/host-netns
+  initContainer:
+    image:
+      repository: ubuntu
+      tag: "24.04"
+      pullPolicy: IfNotPresent
+    resources: {}
+
+daemonset:
+  podAnnotations: {}
+  podLabels: {}
+  resources:
+    limits:
+      cpu: 2000m
+      memory: 512Mi
+    requests:
+      cpu: 250m
+      memory: 64Mi
+  tolerations:
+    - key: node-role.kubernetes.io/control-plane
+      operator: Exists
+      effect: NoSchedule
+    - key: node-role.kubernetes.io/master
+      operator: Exists
+      effect: NoSchedule
+  affinity:
+    podAntiAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        - labelSelector:
+            matchLabels:
+              k8s-app: cilium
+          topologyKey: kubernetes.io/hostname
+  nodeSelector: {}
+  updateStrategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 0
+      maxUnavailable: 50%
+
+cleanup:
+  enabled: true
+  schedule: "0 * * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  backoffLimit: 3
+  resources:
+    limits:
+      cpu: 500m
+      memory: 256Mi
+    requests:
+      cpu: 100m
+      memory: 64Mi

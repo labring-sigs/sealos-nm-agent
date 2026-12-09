@@ -1,0 +1,55 @@
+{{- if .Values.cleanup.enabled }}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ include "sealos-nm-agent.cleanupName" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "sealos-nm-agent.labels" . | nindent 4 }}
+spec:
+  schedule: {{ .Values.cleanup.schedule | quote }}
+  concurrencyPolicy: {{ .Values.cleanup.concurrencyPolicy }}
+  successfulJobsHistoryLimit: {{ .Values.cleanup.successfulJobsHistoryLimit }}
+  failedJobsHistoryLimit: {{ .Values.cleanup.failedJobsHistoryLimit }}
+  jobTemplate:
+    spec:
+      backoffLimit: {{ .Values.cleanup.backoffLimit }}
+      template:
+        metadata:
+          labels:
+            {{- include "sealos-nm-agent.labels" . | nindent 12 }}
+        spec:
+          restartPolicy: OnFailure
+          {{- with .Values.imagePullSecrets }}
+          imagePullSecrets:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          containers:
+            - name: sealos-nm-cleanup
+              image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+              imagePullPolicy: {{ .Values.image.pullPolicy }}
+              command:
+                - /app/cleanup
+              {{- with .Values.cleanup.resources }}
+              resources:
+                {{- toYaml . | nindent 16 }}
+              {{- end }}
+              env:
+                - name: DB_ENABLED
+                  value: "true"
+                - name: DB_URI
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ include "sealos-nm-agent.dbSecretName" . }}
+                      key: db_uri
+                      optional: false
+                - name: DB_NAME
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ include "sealos-nm-agent.dbSecretName" . }}
+                      key: db_name
+                      optional: false
+              envFrom:
+                - configMapRef:
+                    name: {{ include "sealos-nm-agent.envConfigMapName" . }}
+{{- end }}

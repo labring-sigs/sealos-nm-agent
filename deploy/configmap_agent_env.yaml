@@ -1,0 +1,39 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: agent-env
+  namespace: sealos-system
+data:
+  # Node CIDR(s), comma-separated (e.g., "10.0.0.0/24" or "192.168.0.0/24")
+  CLS_NODE_CIDR_LIST: ""
+  # Pod CIDR(s), comma-separated
+  CLS_POD_CIDR_LIST: "10.0.0.0/10"
+  # Optional YAML/JSON list of pod-network gateway rules.
+  # Leave empty/unset to use built-in defaults (higress-gateway and devbox sshgate);
+  # set to "[]" to disable gateway accounting.
+  # CLS_GATEWAY_PODS: |-
+  #   - namespace: higress-system
+  #     labels:
+  #       app: higress-gateway
+  #   - namespace: devbox-system
+  #     labels:
+  #       app.kubernetes.io/name: sshgate
+  #     requireExposedPort: false
+  #     srcPorts:
+  #       - 22
+  # Host network device(s) for internal/external traffic classification, comma-separated (e.g., "eth0" or "ens4,ens8")
+  HDW_HOST_DEVS: "eth0"
+  # Number of traffic records buffered per database write batch (replaces legacy typo PTS_BATCH_SIZE)
+  TS_BATCH_SIZE: "10000"
+  # Force general MongoDB collections even when time series collections are supported
+  TS_FORCE_GENERAL_COLL: "false"
+  # Traffic record retention period (time series TTL or cleanup CronJob expiration window)
+  TS_DB_EXPIRE_AFTER: "36h"
+  # Enable writing traffic data to MongoDB (set "false" only for debugging)
+  DB_ENABLED: "true"
+  # Enable CiliumNode watcher for cilium_host IP tracking
+  CNW_ENABLED: "true"
+  # Enable debug HTTP/pprof service
+  DEBUG_ENABLED: "false"
+  # Collect host-network traffic (requires host-netns init container when "true"; see README)
+  ENABLE_HOST_TRAFFIC: "false"

@@ -7,7 +7,7 @@ metadata:
     app.kubernetes.io/name: serviceaccount
     app.kubernetes.io/part-of: sealos-nm-agent
   name: sealos-nm-agent-sa
-  namespace: sealos-nm-system
+  namespace: sealos-system
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
@@ -53,7 +53,7 @@ rules:
   - apiGroups:
       - ""
     resources:
-      - pod/status
+      - pods/status
     verbs:
       - get
   - apiGroups:
@@ -79,7 +79,7 @@ rules:
       - list
       - watch
   - apiGroups:
-      - ciliumnodes
+      - cilium.io
     resources:
       - ciliumnodes/status
     verbs:
@@ -101,7 +101,7 @@ roleRef:
 subjects:
   - kind: ServiceAccount
     name: sealos-nm-agent-sa
-    namespace: sealos-nm-system
+    namespace: sealos-system
 ---
 apiVersion: apps/v1
 kind: DaemonSet
@@ -111,7 +111,7 @@ metadata:
     app.kubernetes.io/part-of: sealos-nm
     k8s-app: sealos-nm-agent
   name: sealos-nm-agent
-  namespace: sealos-nm-system
+  namespace: sealos-system
 spec:
   selector:
     matchLabels:
@@ -139,7 +139,7 @@ spec:
                   k8s-app: cilium
               topologyKey: kubernetes.io/hostname
       containers:
-        - image: docker.io/dinoallo/sealos-nm-agent:dev
+        - image: ghcr.io/labring-sigs/sealos-nm-agent:latest
           imagePullPolicy: IfNotPresent
           name: sealos-nm-agent
           resources:

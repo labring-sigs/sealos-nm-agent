@@ -153,6 +153,14 @@ CLS_GATEWAY_PODS: |-
 
 ## Deployment model
 
+> 📘 **中文使用文档 / Cluster Image & Helm Guide**: [docs/cluster-image.zh-CN.md](docs/cluster-image.zh-CN.md)
+
+You can deploy `sealos-nm-agent` using:
+
+- **Sealos Cluster Image (recommended)**: `sealos run ghcr.io/labring-sigs/sealos-nm-agent-cluster:latest`
+- **Helm Chart**: `helm upgrade --install sealos-nm-agent ./charts/sealos-nm-agent -n sealos-system --create-namespace`
+- **Raw Kubernetes manifests** in `deploy/` (`sealos-system` namespace, image `ghcr.io/labring-sigs/sealos-nm-agent:latest`)
+
 A typical Kubernetes deployment uses:
 
 - a `DaemonSet` for the main agent
@@ -160,7 +168,10 @@ A typical Kubernetes deployment uses:
 
 The provided manifests are:
 
-```/dev/null/path.txt#L1-2
+```/dev/null/path.txt#L1-5
+deploy/configmap_agent_env.yaml
+deploy/configmap_nm_agent_config.yaml
+deploy/secret_db.yaml.example
 deploy/daemonset_deploy.yaml
 deploy/cleanup_cronjob.yaml
 ```

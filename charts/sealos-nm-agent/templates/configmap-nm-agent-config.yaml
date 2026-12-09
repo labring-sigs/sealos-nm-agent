@@ -1,0 +1,11 @@
+{{- if .Values.sealosConfig.createNmAgentConfig }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Values.sealosConfig.configMapName | default "nm-agent-config" }}
+  namespace: {{ .Values.sealosConfig.namespace | default "sealos-system" }}
+  labels:
+    {{- include "sealos-nm-agent.labels" . | nindent 4 }}
+data:
+  MONGO_URI: {{ .Values.sealosConfig.mongoUri | default .Values.db.uri | default "" | quote }}
+{{- end }}

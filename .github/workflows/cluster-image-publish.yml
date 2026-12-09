@@ -1,0 +1,299 @@
+name: Build and Publish Cluster Image
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - "v*"
+  pull_request:
+    branches:
+      - "**"
+  workflow_dispatch:
+    inputs:
+      app_image_tag:
+        description: "App image tag in ghcr.io/labring-sigs/sealos-nm-agent (optional)"
+        required: false
+        type: string
+      cluster_image_tag:
+        description: "Cluster image tag to publish (optional)"
+        required: false
+        type: string
+      push:
+        description: "Push built cluster image to GHCR"
+        required: false
+        type: boolean
+        default: true
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  SEALOS_VERSION: v5.1.2
+  HELM_VERSION: v3.16.2
+
+jobs:
+  validate:
+    name: Validate Chart and Entrypoint
+    runs-on: ubuntu-24.04
+    outputs:
+      app-image-tag: ${{ steps.meta.outputs.app-image-tag }}
+      cluster-tags: ${{ steps.meta.outputs.cluster-tags }}
+      cluster-version: ${{ steps.meta.outputs.cluster-version }}
+      should-push: ${{ steps.meta.outputs.should-push }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Helm
+        uses: azure/setup-helm@v4
+        with:
+          version: ${{ env.HELM_VERSION }}
+
+      - name: Install shellcheck
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y shellcheck
+
+      - name: Run Helm lint, template, shellcheck, and entrypoint tests
+        run: |
+          helm lint charts/sealos-nm-agent
+          shellcheck cluster_image/entrypoint.sh hack/test-cluster-image.sh
+          bash hack/test-cluster-image.sh
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Resolve image tags and wait for app image when publishing
+        id: meta
+        env:
+          APP_REPO: ghcr.io/${{ github.repository }}
+          INPUT_APP_TAG: ${{ inputs.app_image_tag }}
+          INPUT_CLUSTER_TAG: ${{ inputs.cluster_image_tag }}
+          INPUT_PUSH: ${{ inputs.push }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          APP_REPO="${APP_REPO,,}"
+          should_push="false"
+          app_tag=""
+          cluster_version=""
+          cluster_tags=""
+
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            should_push="${INPUT_PUSH:-true}"
+            if [[ -n "$INPUT_APP_TAG" ]]; then
+              app_tag="$INPUT_APP_TAG"
+            elif [[ "${{ github.ref_type }}" == "tag" ]]; then
+              app_tag="${{ github.ref_name }}"
+            else
+              app_tag="latest"
+            fi
+            if [[ -n "$INPUT_CLUSTER_TAG" ]]; then
+              cluster_tags="$INPUT_CLUSTER_TAG"
+              cluster_version="$INPUT_CLUSTER_TAG"
+            else
+              cluster_tags="sha-${GITHUB_SHA::7}"
+              cluster_version="sha-${GITHUB_SHA::7}"
+            fi
+          elif [[ "${{ github.event_name }}" == "push" ]]; then
+            should_push="true"
+            if [[ "${{ github.ref_type }}" == "tag" ]]; then
+              tag="${{ github.ref_name }}"
+              semver="${tag#v}"
+              app_tag="$tag"
+              cluster_version="$tag"
+              cluster_tags="${tag}"$'\n'"${semver}"$'\n'"sha-${GITHUB_SHA::7}"
+              if [[ "$semver" =~ ^([0-9]+\.[0-9]+)\.[0-9]+$ ]]; then
+                cluster_tags="${cluster_tags}"$'\n'"${BASH_REMATCH[1]}"
+              fi
+            else
+              app_tag="sha-${GITHUB_SHA::7}"
+              cluster_version="sha-${GITHUB_SHA::7}"
+              cluster_tags="latest"$'\n'"sha-${GITHUB_SHA::7}"
+            fi
+          else
+            # pull_request: never push dirty images; resolve an existing multi-arch app image tag.
+            should_push="false"
+            pr_sha_tag="sha-${PR_HEAD_SHA::7}"
+            if docker buildx imagetools inspect --raw "${APP_REPO}:${pr_sha_tag}" >/dev/null 2>&1; then
+              app_tag="$pr_sha_tag"
+            else
+              app_tag="latest"
+            fi
+            cluster_version="pr-${PR_NUMBER}-sha-${PR_HEAD_SHA::7}"
+          fi
+
+          # On push/workflow_dispatch, wait for docker-image-publish.yml to finish pushing app_tag.
+          if [[ "$should_push" == "true" ]]; then
+            found="false"
+            for attempt in $(seq 1 40); do
+              if manifest_json="$(docker buildx imagetools inspect --raw "${APP_REPO}:${app_tag}" 2>/dev/null)"; then
+                if printf '%s' "$manifest_json" | jq -e '
+                  ([.manifests[]?.platform | select(.os == "linux") | .architecture] | unique) as $arches
+                  | ($arches | index("amd64")) and ($arches | index("arm64"))
+                ' >/dev/null 2>&1; then
+                  found="true"
+                  break
+                fi
+              fi
+              echo "Waiting for multi-arch app image ${APP_REPO}:${app_tag} (attempt ${attempt}/40)..."
+              sleep 15
+            done
+            if [[ "$found" != "true" ]]; then
+              echo "Timed out waiting for multi-arch app image ${APP_REPO}:${app_tag}" >&2
+              exit 1
+            fi
+          fi
+
+          {
+            echo "app-image-tag=$app_tag"
+            echo "cluster-version=$cluster_version"
+            echo "should-push=$should_push"
+            echo "cluster-tags<<EOF"
+            printf '%s\n' "$cluster_tags"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Build Cluster Image (${{ matrix.arch }})
+    needs: validate
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Helm
+        uses: azure/setup-helm@v4
+        with:
+          version: ${{ env.HELM_VERSION }}
+
+      - name: Install Sealos CLI
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          curl --fail --location --output "$RUNNER_TEMP/sealos.tar.gz" \
+            "https://github.com/labring/sealos/releases/download/${SEALOS_VERSION}/sealos_${SEALOS_VERSION#v}_linux_${ARCH}.tar.gz"
+          tar -xzf "$RUNNER_TEMP/sealos.tar.gz" -C "$RUNNER_TEMP" sealos
+          sudo install -m 0755 "$RUNNER_TEMP/sealos" /usr/local/bin/sealos
+          sudo sealos version
+
+      - name: Log in to GHCR
+        env:
+          GHCR_USER: ${{ github.actor }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: printf '%s' "$GHCR_TOKEN" | sudo sealos login --username "$GHCR_USER" --password-stdin ghcr.io
+
+      - name: Stage chart, save offline registry, and build cluster image
+        env:
+          ARCH: ${{ matrix.arch }}
+          APP_IMAGE_TAG: ${{ needs.validate.outputs.app-image-tag }}
+          CLUSTER_VERSION: ${{ needs.validate.outputs.cluster-version }}
+          SHOULD_PUSH: ${{ needs.validate.outputs.should-push }}
+          CLUSTER_IMAGE_REPO: ghcr.io/${{ github.repository }}-cluster
+        run: |
+          CLUSTER_IMAGE_REPO="${CLUSTER_IMAGE_REPO,,}"
+          rm -rf cluster_image/charts cluster_image/registry
+          mkdir -p cluster_image/charts
+          cp -R charts/sealos-nm-agent cluster_image/charts/sealos-nm-agent
+
+          # Stamp bundled chart image.tag (and appVersion on release tags) so offline installs match saved registry.
+          sed -i "s|^  tag: .*|  tag: \"${APP_IMAGE_TAG}\"|" cluster_image/charts/sealos-nm-agent/values.yaml
+          grep -q "  tag: \"${APP_IMAGE_TAG}\"" cluster_image/charts/sealos-nm-agent/values.yaml
+          if [[ "${{ github.ref_type }}" == "tag" && "${{ github.ref_name }}" == v* ]]; then
+            sed -i "s|^appVersion: .*|appVersion: \"${{ github.ref_name }}\"|" cluster_image/charts/sealos-nm-agent/Chart.yaml
+          fi
+
+          scan_dir="$(mktemp -d "$RUNNER_TEMP/image-scan.XXXXXX")"
+          mkdir -p "$scan_dir/manifests"
+          helm template sealos-nm-agent cluster_image/charts/sealos-nm-agent -n sealos-system > "$scan_dir/manifests/default.yaml"
+          helm template sealos-nm-agent cluster_image/charts/sealos-nm-agent -n sealos-system --set hostTraffic.enabled=true > "$scan_dir/manifests/host-traffic.yaml"
+
+          sudo sealos registry save --registry-dir="$PWD/cluster_image/registry" --arch "$ARCH" "$scan_dir"
+          test -n "$(ls -A "$PWD/cluster_image/registry")"
+
+          image="${CLUSTER_IMAGE_REPO}:build-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${ARCH}"
+          sudo sealos --storage-driver vfs build --save-image=false --platform "linux/$ARCH" \
+            --label "org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}" \
+            --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
+            --label "org.opencontainers.image.version=${CLUSTER_VERSION}" \
+            --label "org.opencontainers.image.title=sealos-nm-agent-cluster" \
+            --label "org.opencontainers.image.description=Sealos cluster image for sealos-nm-agent" \
+            -t "$image" -f cluster_image/Kubefile cluster_image
+
+          if [[ "$SHOULD_PUSH" == "true" ]]; then
+            mkdir -p "$RUNNER_TEMP/digests"
+            sudo sealos --storage-driver vfs push --digestfile "$RUNNER_TEMP/digests/$ARCH" "$image"
+          fi
+
+      - name: Upload architecture digest
+        if: needs.validate.outputs.should-push == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: digest-${{ matrix.arch }}
+          path: ${{ runner.temp }}/digests/${{ matrix.arch }}
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    name: Publish Multi-Arch Cluster Image
+    needs: [validate, build]
+    if: needs.validate.outputs.should-push == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Download architecture digests
+        uses: actions/download-artifact@v4
+        with:
+          pattern: digest-*
+          path: ${{ runner.temp }}/digests
+          merge-multiple: true
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Create and push multi-architecture manifest tags
+        env:
+          CLUSTER_IMAGE_REPO: ghcr.io/${{ github.repository }}-cluster
+          CLUSTER_TAGS: ${{ needs.validate.outputs.cluster-tags }}
+        run: |
+          CLUSTER_IMAGE_REPO="${CLUSTER_IMAGE_REPO,,}"
+          amd64="$(cat "$RUNNER_TEMP/digests/amd64")"
+          arm64="$(cat "$RUNNER_TEMP/digests/arm64")"
+
+          while IFS= read -r tag; do
+            [[ -z "$tag" ]] && continue
+            docker buildx imagetools create --tag "${CLUSTER_IMAGE_REPO}:${tag}" \
+              "${CLUSTER_IMAGE_REPO}@${amd64}" "${CLUSTER_IMAGE_REPO}@${arm64}"
+            docker buildx imagetools inspect --raw "${CLUSTER_IMAGE_REPO}:${tag}" | \
+              jq -e '([.manifests[].platform | .os + "/" + .architecture] | sort) == ["linux/amd64", "linux/arm64"]'
+            echo "Published: \`${CLUSTER_IMAGE_REPO}:${tag}\`" >> "$GITHUB_STEP_SUMMARY"
+          done <<< "$CLUSTER_TAGS"

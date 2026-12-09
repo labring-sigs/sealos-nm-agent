@@ -1,0 +1,27 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "sealos-nm-agent.envConfigMapName" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "sealos-nm-agent.labels" . | nindent 4 }}
+data:
+  CLS_NODE_CIDR_LIST: {{ include "sealos-nm-agent.csvValue" .Values.agent.nodeCidrList | quote }}
+  CLS_POD_CIDR_LIST: {{ include "sealos-nm-agent.csvValue" .Values.agent.podCidrList | quote }}
+  {{- if .Values.agent.gatewayPods }}
+  {{- if kindIs "string" .Values.agent.gatewayPods }}
+  CLS_GATEWAY_PODS: |
+    {{- .Values.agent.gatewayPods | nindent 4 }}
+  {{- else }}
+  CLS_GATEWAY_PODS: |-
+    {{- toYaml .Values.agent.gatewayPods | nindent 4 }}
+  {{- end }}
+  {{- end }}
+  HDW_HOST_DEVS: {{ include "sealos-nm-agent.csvValue" .Values.agent.hostDevs | quote }}
+  TS_BATCH_SIZE: {{ .Values.agent.batchSize | toString | quote }}
+  TS_FORCE_GENERAL_COLL: {{ .Values.agent.forceGeneralColl | toString | quote }}
+  TS_DB_EXPIRE_AFTER: {{ .Values.agent.dbExpireAfter | toString | quote }}
+  DB_ENABLED: {{ .Values.agent.dbEnabled | toString | quote }}
+  CNW_ENABLED: {{ .Values.agent.cnwEnabled | toString | quote }}
+  DEBUG_ENABLED: {{ .Values.agent.debugEnabled | toString | quote }}
+  ENABLE_HOST_TRAFFIC: {{ .Values.hostTraffic.enabled | toString | quote }}

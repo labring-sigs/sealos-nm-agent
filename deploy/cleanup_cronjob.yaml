@@ -5,7 +5,7 @@ metadata:
     app.kubernetes.io/name: sealos-nm-cleanup
     app.kubernetes.io/part-of: sealos-nm
   name: sealos-nm-cleanup
-  namespace: sealos-nm-system
+  namespace: sealos-system
 spec:
   schedule: "0 * * * *"
   concurrencyPolicy: Forbid
@@ -22,7 +22,7 @@ spec:
         spec:
           restartPolicy: OnFailure
           containers:
-            - image: docker.io/dinoallo/sealos-nm-agent:dev
+            - image: ghcr.io/labring-sigs/sealos-nm-agent:latest
               imagePullPolicy: IfNotPresent
               name: sealos-nm-cleanup
               command:
