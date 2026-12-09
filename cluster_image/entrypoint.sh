@@ -158,7 +158,7 @@ EOF
   fi
 
   has_agent_override=false
-  if [ -n "$HOST_DEVS" ] || [ -n "$POD_CIDR" ] || [ -n "$NODE_CIDR" ] || [ -n "$TS_BATCH_SIZE" ] || [ -n "$TS_FORCE_GENERAL_COLL" ] || [ -n "$TS_DB_EXPIRE_AFTER" ] || [ -n "$DEBUG_ENABLED" ]; then
+  if [ -n "$HOST_DEVS" ] || [ -n "$POD_CIDR" ] || [ -n "$NODE_CIDR" ] || [ -n "$TS_BATCH_SIZE" ] || [ -n "$TS_FORCE_GENERAL_COLL" ] || [ -n "$TS_DB_EXPIRE_AFTER" ] || [ -n "$DEBUG_ENABLED" ] || [ -n "$ENABLE_HOST_TRAFFIC" ]; then
     has_agent_override=true
   fi
   if [ "$has_agent_override" = "true" ]; then
@@ -170,11 +170,7 @@ EOF
     [ -n "$TS_FORCE_GENERAL_COLL" ] && echo "  forceGeneralColl: $(normalize_bool "$TS_FORCE_GENERAL_COLL" "TS_FORCE_GENERAL_COLL")"
     [ -n "$TS_DB_EXPIRE_AFTER" ] && echo "  dbExpireAfter: $(yaml_quote "$TS_DB_EXPIRE_AFTER")"
     [ -n "$DEBUG_ENABLED" ] && echo "  debugEnabled: $(normalize_bool "$DEBUG_ENABLED" "DEBUG_ENABLED")"
-  fi
-
-  if [ -n "$ENABLE_HOST_TRAFFIC" ]; then
-    echo "hostTraffic:"
-    echo "  enabled: $(normalize_bool "$ENABLE_HOST_TRAFFIC" "ENABLE_HOST_TRAFFIC")"
+    [ -n "$ENABLE_HOST_TRAFFIC" ] && echo "  enableHostTraffic: $(normalize_bool "$ENABLE_HOST_TRAFFIC" "ENABLE_HOST_TRAFFIC")"
   fi
 
   if [ -n "$CLEANUP_ENABLED" ]; then

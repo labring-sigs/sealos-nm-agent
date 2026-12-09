@@ -226,7 +226,6 @@ jobs:
           scan_dir="$(mktemp -d "$RUNNER_TEMP/image-scan.XXXXXX")"
           mkdir -p "$scan_dir/manifests"
           helm template sealos-nm-agent cluster_image/charts/sealos-nm-agent -n sealos-system > "$scan_dir/manifests/default.yaml"
-          helm template sealos-nm-agent cluster_image/charts/sealos-nm-agent -n sealos-system --set hostTraffic.enabled=true > "$scan_dir/manifests/host-traffic.yaml"
 
           sudo sealos registry save --registry-dir="$PWD/cluster_image/registry" --arch "$ARCH" "$scan_dir"
           test -n "$(ls -A "$PWD/cluster_image/registry")"

@@ -8,7 +8,7 @@ All notable changes to this project will be documented in this file.
 
 ### feat
 
-- **helm**: add Helm chart at `charts/sealos-nm-agent/` supporting `sealos-system` default namespace, `ConfigMap/agent-env` checksum rollout, `Secret/nm-db-conn-credential` (with `db.existingSecret`), `ConfigMap/nm-agent-config` (`sealosConfig.createNmAgentConfig`), conditional `hostTraffic.enabled` (`host-netns` initContainer + AppArmor + `/proc`), and `CronJob/sealos-nm-cleanup`.
+- **helm**: add Helm chart at `charts/sealos-nm-agent/` supporting `sealos-system` default namespace, `ConfigMap/agent-env` checksum rollout (`ENABLE_HOST_TRAFFIC` defaulting to `"false"` via `agent.enableHostTraffic`), `Secret/nm-db-conn-credential` (with `db.existingSecret`), `ConfigMap/nm-agent-config` (`sealosConfig.createNmAgentConfig`), and `CronJob/sealos-nm-cleanup`.
 - **cluster-image**: add `cluster_image/Kubefile` and `cluster_image/entrypoint.sh` supporting priority resolution (`explicit ENV > Sealos auto-detection > fallback defaults`), Cilium eBPF/ringbuf gate with `FORCE_INSTALL` override, Sealos Cloud default values overlay, and idempotent `helm upgrade --install`.
 - **ci**: add `.github/workflows/cluster-image-publish.yml` to validate charts/scripts on PRs and build/publish multi-arch (`linux/amd64`, `linux/arm64`) cluster images to `ghcr.io/labring-sigs/sealos-nm-agent-cluster` on `main`, `v*` tags, and `workflow_dispatch`.
 - **docs**: add Chinese deployment guide (`docs/cluster-image.zh-CN.md`), test plan and report (`docs/testing/cluster-image.md`), and update `README.md` with cluster image and Helm entrypoints.

@@ -8,7 +8,7 @@
 
 ### feat / 新增功能
 
-- **helm**：新增 `charts/sealos-nm-agent/` Helm Chart，默认命名空间 `sealos-system`，支持 `ConfigMap/agent-env` checksum 滚动更新、`Secret/nm-db-conn-credential`（含 `db.existingSecret` 复用）、`ConfigMap/nm-agent-config`（`sealosConfig.createNmAgentConfig`）、`hostTraffic.enabled` 条件渲染（`host-netns` initContainer、AppArmor 注解与 `/proc` 挂载）以及 `CronJob/sealos-nm-cleanup`。
+- **helm**：新增 `charts/sealos-nm-agent/` Helm Chart，默认命名空间 `sealos-system`，支持 `ConfigMap/agent-env` checksum 滚动更新（`ENABLE_HOST_TRAFFIC` 通过 `agent.enableHostTraffic` 控制，默认 `"false"`）、`Secret/nm-db-conn-credential`（含 `db.existingSecret` 复用）、`ConfigMap/nm-agent-config`（`sealosConfig.createNmAgentConfig`）以及 `CronJob/sealos-nm-cleanup`。
 - **cluster-image**：新增 `cluster_image/Kubefile` 与 `cluster_image/entrypoint.sh`，支持按“显式 ENV > Sealos 自动探测 > 默认值”解析参数、Cilium eBPF/ringbuf 检查与 `FORCE_INSTALL` 覆盖、Sealos Cloud 自定义 values 叠加以及幂等 `helm upgrade --install`。
 - **ci**：新增 `.github/workflows/cluster-image-publish.yml` 流水线，支持 PR 校验（Helm/ShellCheck/入口脚本单测与多架构本地构建而不推送）及在 `main`、`v*` 标签与 `workflow_dispatch` 时构建并推送多架构（`linux/amd64`、`linux/arm64`）集群镜像至 `ghcr.io/labring-sigs/sealos-nm-agent-cluster`。
 - **docs**：新增中文使用文档（`docs/cluster-image.zh-CN.md`）、测试计划与报告（`docs/testing/cluster-image.md`），并在 `README.md` 中补充集群镜像与 Helm 部署入口。

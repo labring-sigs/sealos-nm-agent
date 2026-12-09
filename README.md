@@ -180,7 +180,7 @@ deploy/cleanup_cronjob.yaml
 
 Host traffic collection is disabled by default (`ENABLE_HOST_TRAFFIC=false`). In that mode the agent runs in its pod network namespace, and the provided manifests carry nothing host-specific: no `hostPID`, no extra volumes, no extra capabilities.
 
-To enable host traffic, set `ENABLE_HOST_TRAFFIC=true` and add the pieces below to the DaemonSet (a Helm chart renders them when its `hostTraffic.enabled` values flag is set). They give the agent access to the host network namespace without `hostNetwork`:
+To enable host traffic, set `ENABLE_HOST_TRAFFIC=true` and add the pieces below to the DaemonSet. They give the agent access to the host network namespace without `hostNetwork`:
 
 1. An init container bind-mounts the host netns file to a real file under `/run/netns`, the directory the agent already watches. Opening a bind-mounted nsfs file needs no privileges beyond the agent's own; the ptrace gate of the kernel only guards the procfs magic symlinks. The privileged step therefore stays in a container that runs once and exits.
 2. `HOST_NETNS_PATH=/run/netns/host-netns` (also the built-in default) tells the agent where that mount lives.

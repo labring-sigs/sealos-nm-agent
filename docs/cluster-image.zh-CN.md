@@ -68,7 +68,7 @@ kubectl logs -n sealos-system -l k8s-app=sealos-nm-agent --tail=50
 | `HOST_DEVS` | `tools.sh` `.global.network.cilium.interface`，兜底 `eth0` | 内网/宿主机网卡列表，多网卡用逗号分隔（如 `ens4,ens8`） |
 | `NODE_CIDR` | `ip route show default \| grep -v cilium_host` 对应网卡 IP 网段 | 节点 CIDR 列表（`CLS_NODE_CIDR_LIST`） |
 | `POD_CIDR` | `tools.sh` `.global.cluster.podCIDR`，兜底 `10.0.0.0/10` | Pod CIDR 列表（`CLS_POD_CIDR_LIST`） |
-| `ENABLE_HOST_TRAFFIC` | `false` | 设为 `true` 时启用宿主机流量采集并注入 `host-netns` initContainer |
+| `ENABLE_HOST_TRAFFIC` | `false` | 控制 `agent-env` 中的 `ENABLE_HOST_TRAFFIC`（仅透传环境变量，不注入额外 `initContainer`） |
 | `TS_BATCH_SIZE` | `10000` | 单批写入数据库的流量记录数 |
 | `TS_FORCE_GENERAL_COLL` | `false` | 设为 `true` 时强制使用普通集合而非时序集合 |
 | `TS_DB_EXPIRE_AFTER` | `36h` | 流量数据过期窗口（时序集合 TTL 或 CronJob 清理窗口） |
@@ -92,12 +92,11 @@ helm upgrade --install sealos-nm-agent ./charts/sealos-nm-agent \
   --set "agent.hostDevs=ens4\,ens8"
 ```
 
-开启宿主机流量采集：
+复用已有 Secret 部署：
 
 ```bash
 helm upgrade --install sealos-nm-agent ./charts/sealos-nm-agent \
   -n sealos-system \
-  --set hostTraffic.enabled=true \
   --set db.existingSecret=nm-db-conn-credential
 ```
 
@@ -105,7 +104,7 @@ helm upgrade --install sealos-nm-agent ./charts/sealos-nm-agent \
 
 - `db.existingSecret`：复用已有 Secret（需包含 `db_uri`、`db_name` 键），不重复生成 Secret。
 - `sealosConfig.createNmAgentConfig`（默认 `true`）：在 `sealosConfig.namespace`（默认 `sealos-system`）创建 `ConfigMap/nm-agent-config`（含 `MONGO_URI`）。
-- `hostTraffic.enabled`（默认 `false`）：开启时渲染 `host-netns` initContainer、AppArmor 注解与 `/proc` 挂载。
+- `agent.enableHostTraffic`（默认 `false`）：控制 `ConfigMap/agent-env` 中的 `ENABLE_HOST_TRAFFIC` 键值（严格按原 `DaemonSet` 逻辑，不额外注入 `initContainer`）。
 - `cleanup.enabled`（默认 `true`）：控制是否渲染 `CronJob/sealos-nm-cleanup`。
 
 ## 三、使用原生 Kubernetes 清单部署

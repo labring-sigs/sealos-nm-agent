@@ -13,10 +13,6 @@ spec:
     metadata:
       annotations:
         checksum/config: {{ include (print $.Template.BasePath "/configmap-agent-env.yaml") . | sha256sum }}
-        {{- if .Values.hostTraffic.enabled }}
-        # Only the init container runs unconfined; the agent keeps the default containerd AppArmor profile
-        container.apparmor.security.beta.kubernetes.io/host-netns: unconfined
-        {{- end }}
         {{- with .Values.daemonset.podAnnotations }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
@@ -43,38 +39,6 @@ spec:
       nodeSelector:
         {{- toYaml . | nindent 8 }}
       {{- end }}
-      {{- if .Values.hostTraffic.enabled }}
-      initContainers:
-        - name: host-netns
-          image: "{{ .Values.hostTraffic.initContainer.image.repository }}:{{ .Values.hostTraffic.initContainer.image.tag }}"
-          imagePullPolicy: {{ .Values.hostTraffic.initContainer.image.pullPolicy }}
-          command:
-            - sh
-            - -c
-            - |
-              nsenter --mount=/host/proc/1/ns/mnt -- sh -c '
-                mountpoint -q {{ .Values.hostTraffic.hostNetnsPath | default "/run/netns/host-netns" }} || {
-                  touch {{ .Values.hostTraffic.hostNetnsPath | default "/run/netns/host-netns" }}
-                  mount --bind /proc/1/ns/net {{ .Values.hostTraffic.hostNetnsPath | default "/run/netns/host-netns" }}
-                }
-              ' && echo "host netns bind mount ready"
-          {{- with .Values.hostTraffic.initContainer.resources }}
-          resources:
-            {{- toYaml . | nindent 12 }}
-          {{- end }}
-          securityContext:
-            capabilities:
-              add:
-                - SYS_ADMIN
-                - SYS_CHROOT
-                - SYS_PTRACE
-              drop:
-                - ALL
-          volumeMounts:
-            - name: host-proc
-              mountPath: /host/proc
-              readOnly: true
-      {{- end }}
       containers:
         - name: {{ include "sealos-nm-agent.name" . }}
           image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
@@ -100,10 +64,6 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: status.hostIP
-            {{- if .Values.hostTraffic.enabled }}
-            - name: HOST_NETNS_PATH
-              value: {{ .Values.hostTraffic.hostNetnsPath | default "/run/netns/host-netns" | quote }}
-            {{- end }}
             {{- range $k, $v := .Values.agent.extraEnv }}
             - name: {{ $k }}
               value: {{ $v | toString | quote }}
@@ -139,12 +99,6 @@ spec:
           hostPath:
             path: /run/netns
             type: Directory
-        {{- if .Values.hostTraffic.enabled }}
-        - name: host-proc
-          hostPath:
-            path: /proc
-            type: Directory
-        {{- end }}
   {{- with .Values.daemonset.updateStrategy }}
   updateStrategy:
     {{- toYaml . | nindent 4 }}

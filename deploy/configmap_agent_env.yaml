@@ -35,5 +35,5 @@ data:
   CNW_ENABLED: "true"
   # Enable debug HTTP/pprof service
   DEBUG_ENABLED: "false"
-  # Collect host-network traffic (requires host-netns init container when "true"; see README)
+  # Collect host-network traffic (disabled by default; see README)
   ENABLE_HOST_TRAFFIC: "false"

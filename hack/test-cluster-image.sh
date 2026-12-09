@@ -52,25 +52,28 @@ assert_contains "$default_out" "image: \"ghcr.io/labring-sigs/sealos-nm-agent:la
 assert_not_contains "$default_out" "PTS_BATCH_SIZE"
 assert_not_contains "$default_out" "hostNetwork"
 assert_not_contains "$default_out" "name: host-netns"
+assert_not_contains "$default_out" "ubuntu:24.04"
+assert_not_contains "$default_out" "host-proc"
+assert_not_contains "$default_out" "HOST_NETNS_PATH"
+assert_not_contains "$default_out" "container.apparmor.security.beta.kubernetes.io/host-netns"
 
-host_out="$TMP_ROOT/helm-host-traffic.yaml"
-helm template sealos-nm-agent "$CHART_DIR" -n sealos-system --set hostTraffic.enabled=true > "$host_out"
+host_out="$TMP_ROOT/helm-enable-host-traffic.yaml"
+helm template sealos-nm-agent "$CHART_DIR" -n sealos-system --set agent.enableHostTraffic=true > "$host_out"
 assert_contains "$host_out" "ENABLE_HOST_TRAFFIC: \"true\""
-assert_contains "$host_out" "name: host-netns"
-assert_contains "$host_out" "image: \"ubuntu:24.04\""
-assert_contains "$host_out" "container.apparmor.security.beta.kubernetes.io/host-netns: unconfined"
-assert_contains "$host_out" "name: host-proc"
-assert_contains "$host_out" "name: HOST_NETNS_PATH"
+assert_not_contains "$host_out" "name: host-netns"
+assert_not_contains "$host_out" "ubuntu:24.04"
+assert_not_contains "$host_out" "container.apparmor.security.beta.kubernetes.io/host-netns"
+assert_not_contains "$host_out" "name: host-proc"
+assert_not_contains "$host_out" "name: HOST_NETNS_PATH"
 
 toggled_out="$TMP_ROOT/helm-toggled.yaml"
 helm template sealos-nm-agent "$CHART_DIR" -n custom-ns \
-  --set namespace.create=true \
   --set cleanup.enabled=false \
   --set db.existingSecret=my-existing-secret \
   --set sealosConfig.createNmAgentConfig=false \
   --set "agent.hostDevs=ens4\,ens8" > "$toggled_out"
-assert_contains "$toggled_out" "kind: Namespace"
-assert_contains "$toggled_out" "name: custom-ns"
+assert_not_contains "$toggled_out" "kind: Namespace"
+assert_contains "$toggled_out" "namespace: custom-ns"
 assert_contains "$toggled_out" "name: my-existing-secret"
 assert_contains "$toggled_out" "HDW_HOST_DEVS: \"ens4,ens8\""
 assert_not_contains "$toggled_out" "kind: CronJob"
@@ -247,6 +250,8 @@ assert_contains "$case_c/rendered.yaml" "ENABLE_HOST_TRAFFIC: \"true\""
 assert_contains "$case_c/rendered.yaml" "DEBUG_ENABLED: \"true\""
 assert_contains "$case_c/rendered.yaml" "MONGO_URI: \"mongodb://explicit:p@ss#1@192.168.1.10:27017\""
 assert_not_contains "$case_c/rendered.yaml" "kind: CronJob"
+assert_not_contains "$case_c/rendered.yaml" "name: host-netns"
+assert_not_contains "$case_c/rendered.yaml" "ubuntu:24.04"
 
 # Case D: Cilium ebpf=false skips & cleans up existing release; FORCE_INSTALL=true overrides
 case_d="$TMP_ROOT/case_d"

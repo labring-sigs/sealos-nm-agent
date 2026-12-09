@@ -2,12 +2,6 @@
   "$schema": "https://json-schema.org/draft-07/schema#",
   "type": "object",
   "properties": {
-    "namespace": {
-      "type": "object",
-      "properties": {
-        "create": { "type": "boolean" }
-      }
-    },
     "image": {
       "type": "object",
       "properties": {
@@ -44,17 +38,11 @@
         "dbEnabled": { "type": "boolean" },
         "cnwEnabled": { "type": "boolean" },
         "debugEnabled": { "type": "boolean" },
+        "enableHostTraffic": { "type": "boolean" },
         "hostDevs": { "type": ["string", "array"] },
         "nodeCidrList": { "type": ["string", "array"] },
         "podCidrList": { "type": ["string", "array"] },
         "gatewayPods": { "type": ["string", "array", "null"] }
-      }
-    },
-    "hostTraffic": {
-      "type": "object",
-      "properties": {
-        "enabled": { "type": "boolean" },
-        "hostNetnsPath": { "type": "string" }
       }
     },
     "cleanup": {

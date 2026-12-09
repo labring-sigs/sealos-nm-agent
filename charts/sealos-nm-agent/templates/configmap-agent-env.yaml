@@ -24,4 +24,4 @@ data:
   DB_ENABLED: {{ .Values.agent.dbEnabled | toString | quote }}
   CNW_ENABLED: {{ .Values.agent.cnwEnabled | toString | quote }}
   DEBUG_ENABLED: {{ .Values.agent.debugEnabled | toString | quote }}
-  ENABLE_HOST_TRAFFIC: {{ .Values.hostTraffic.enabled | toString | quote }}
+  ENABLE_HOST_TRAFFIC: {{ .Values.agent.enableHostTraffic | toString | quote }}

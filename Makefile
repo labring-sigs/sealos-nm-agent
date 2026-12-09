@@ -70,7 +70,6 @@ cluster-image-build: helm-lint
 	scan_dir="$$(mktemp -d)" && trap 'rm -rf "$$scan_dir"' EXIT; \
 	mkdir -p "$$scan_dir/manifests"; \
 	$(HELM) template sealos-nm-agent cluster_image/charts/sealos-nm-agent -n sealos-system > "$$scan_dir/manifests/default.yaml"; \
-	$(HELM) template sealos-nm-agent cluster_image/charts/sealos-nm-agent -n sealos-system --set hostTraffic.enabled=true > "$$scan_dir/manifests/host-traffic.yaml"; \
 	$(SEALOS) registry save --registry-dir=cluster_image/registry --arch "$(ARCH)" "$$scan_dir"; \
 	$(SEALOS) --storage-driver vfs build --platform "linux/$(ARCH)" -t "$(CLUSTER_TAG)" -f cluster_image/Kubefile cluster_image
 
